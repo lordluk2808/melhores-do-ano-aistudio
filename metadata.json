@@ -1,0 +1,6 @@
+{
+  "name": "Melhores do Ano da Família",
+  "description": "Premiação de gala interativa da família com votação em tempo real via celular, apresentação na TV, desempate automático e comemoração.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
