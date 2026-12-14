@@ -7,12 +7,14 @@ import {
   Scale,
   Sparkles,
   Ticket,
+  Trophy,
   Tv,
   Upload,
 } from 'lucide-react';
 import { type FormEvent, useEffect, useMemo, useRef, useState } from 'react';
 import { useCeremonyData } from '../../hooks/useCeremonyData';
 import { uploadParticipantAvatar } from '../../lib/avatarUpload';
+import { computeStandings } from '../../lib/standings';
 import { isSupabaseConfigured, supabase } from '../../lib/supabase';
 import { AnimatedPremiereBackdrop } from '../AnimatedPremiereBackdrop';
 import { ParticipantAvatar } from '../ParticipantAvatar';
@@ -176,6 +178,16 @@ export function VoteView() {
     return participants.find((p) => p.id === activeCategory.winner_id) || null;
   }, [activeCategory, participants]);
 
+  const allCompleted = useMemo(
+    () => categories.length > 0 && categories.every((c) => Boolean(c.winner_id)),
+    [categories]
+  );
+
+  const top3Standings = useMemo(
+    () => (allCompleted ? computeStandings(participants, categories, votes).slice(0, 3) : []),
+    [allCompleted, participants, categories, votes]
+  );
+
   if (!isSupabaseConfigured || schemaMissing) {
     return (
       <SupabaseSetupNotice
@@ -305,8 +317,9 @@ export function VoteView() {
   };
 
   const isTieBackdrop = eventState?.status === 'tie_breaker';
+  const isPodiumMobile = eventState?.status === 'lobby' && allCompleted && participants.length > 0;
   const isCenterSpotlight =
-    eventState?.status === 'revealing' || eventState?.status === 'winner';
+    isPodiumMobile || eventState?.status === 'revealing' || eventState?.status === 'winner';
 
   return (
     <div
@@ -316,7 +329,7 @@ export function VoteView() {
     >
       <AnimatedPremiereBackdrop
         variant={isTieBackdrop ? 'tie' : isCenterSpotlight ? 'spotlight' : 'default'}
-        highDust={eventState?.status === 'winner'}
+        highDust={isPodiumMobile || eventState?.status === 'winner'}
       />
 
       {/* Isolated Mobile Header — Credencial VIP */}
@@ -364,7 +377,7 @@ export function VoteView() {
                 Tapete Vermelho
               </h1>
               <p className="mt-1.5 text-sm text-slate-300 tracking-wide">
-                Informe seu nome e sua foto para receber sua credencial na plateia.
+                Informe seu nome e coloque uma foto engraçada ou divertida para receber sua credencial na plateia!
               </p>
             </div>
 
@@ -399,9 +412,11 @@ export function VoteView() {
                         goldFrame
                       />
                     ) : (
-                      <div className="h-28 w-28 rounded-full border-2 border-dashed border-[#D4AF37]/50 bg-[#070709]/80 flex flex-col items-center justify-center gap-1.5 text-[#F3E5AB]/80 group-hover:border-[#FBBF24] transition-colors">
+                      <div className="h-28 w-28 rounded-full border-2 border-dashed border-[#D4AF37]/50 bg-[#070709]/80 flex flex-col items-center justify-center gap-1.5 text-[#F3E5AB]/80 group-hover:border-[#FBBF24] transition-colors px-2 text-center">
                         <Camera className="h-7 w-7 text-[#D4AF37]" />
-                        <span className="text-[11px] font-medium tracking-wide">Sua Foto</span>
+                        <span className="text-[11px] font-medium tracking-wide leading-tight">
+                          Foto Divertida
+                        </span>
                       </div>
                     )}
                     <span className="btn-liquid-gold absolute -bottom-1 -right-1 flex h-9 w-9 items-center justify-center rounded-full ring-2 ring-[#070709]">
@@ -411,9 +426,11 @@ export function VoteView() {
                   <button
                     type="button"
                     onClick={() => photoInputRef.current?.click()}
-                    className="text-xs font-medium text-[#F3E5AB] hover:text-[#FBBF24] py-1 tracking-wide"
+                    className="text-xs font-medium text-[#F3E5AB] hover:text-[#FBBF24] py-1 tracking-wide text-center"
                   >
-                    {regPreviewUrl ? 'Trocar foto' : 'Tirar selfie ou escolher da galeria'}
+                    {regPreviewUrl
+                      ? 'Trocar por outra foto divertida'
+                      : 'Tirar selfie ou escolher uma foto engraçada / divertida'}
                   </button>
                 </div>
 
@@ -490,6 +507,62 @@ export function VoteView() {
                 </button>
               </div>
             )}
+          </div>
+        ) : eventState.status === 'lobby' && allCompleted ? (
+          /* ================= PÓDIO FINAL NO CELULAR ================= */
+          <div className="mx-auto max-w-md pt-4 text-center space-y-5">
+            <div className="gala-card-gold rounded-3xl p-6 sm:p-7 flex flex-col items-center">
+              <div className="inline-flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-[0.22em] text-[#D4AF37]">
+                <Trophy className="h-4 w-4" />
+                <span>Premiação Encerrada</span>
+              </div>
+              <h1 className="mt-2 font-display text-2xl sm:text-3xl font-bold text-liquid-gold">
+                Pódio Final
+              </h1>
+              <p className="mt-1.5 text-xs sm:text-sm text-slate-300">
+                Confira o pódio completo e o desfile dos participantes na TV!
+              </p>
+
+              <div className="mt-6 w-full space-y-3 text-left">
+                {top3Standings.map((entry) => (
+                  <div
+                    key={entry.participant.id}
+                    className={`rounded-2xl p-3.5 flex items-center gap-3.5 ${
+                      entry.rank === 1
+                        ? 'gala-card-gold border-[#D4AF37]/60'
+                        : 'bg-[#070709]/80 border border-[#D4AF37]/25'
+                    }`}
+                  >
+                    <div
+                      className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-full font-display text-sm font-bold ${
+                        entry.rank === 1
+                          ? 'btn-liquid-gold'
+                          : entry.rank === 2
+                          ? 'bg-slate-300/20 text-slate-200 border border-slate-300/40'
+                          : 'bg-amber-700/25 text-amber-400 border border-amber-600/40'
+                      }`}
+                    >
+                      {entry.rank}º
+                    </div>
+                    <ParticipantAvatar
+                      name={entry.participant.name}
+                      avatarUrl={entry.participant.avatar_url}
+                      size="md"
+                      goldFrame={entry.rank === 1}
+                    />
+                    <div className="min-w-0 flex-1">
+                      <p className="font-display font-bold text-sm text-[#F3E5AB] truncate">
+                        {entry.participant.name}
+                      </p>
+                      <p className="text-xs text-slate-400 tabular-nums">
+                        {entry.trophies} {entry.trophies === 1 ? 'troféu' : 'troféus'} ·{' '}
+                        {entry.totalVotes} {entry.totalVotes === 1 ? 'voto' : 'votos'}
+                      </p>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            </div>
           </div>
         ) : eventState.status === 'lobby' ? (
           /* ================= ATO I (CELULAR): CREDENCIAL VIP NA PLATEIA ================= */

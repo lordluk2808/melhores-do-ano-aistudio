@@ -1,5 +1,9 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { DEFAULT_CATEGORIES } from '../lib/defaultCategories';
+import {
+  DEFAULT_CATEGORIES,
+  PREVIOUS_DEFAULT_DESCRIPTIONS,
+  PREVIOUS_DEFAULT_TITLES,
+} from '../lib/defaultCategories';
 import { isSupabaseConfigured, supabase } from '../lib/supabase';
 import type { Category, EventState, Participant, Vote } from '../types';
 
@@ -95,6 +99,42 @@ export function useCeremonyData(options?: { seedDefaultsIfEmpty?: boolean }): Ce
           );
         }
         seedingRef.current = false;
+      } else if (seedDefaults && loadedCategories.length > 0) {
+        // Migrate any untouched previous default category titles & descriptions to the updated copy
+        const defaultByTitle = new Map(DEFAULT_CATEGORIES.map((d) => [d.title, d.description]));
+        const updates: Array<{ id: string; title: string; description: string }> = [];
+
+        loadedCategories = loadedCategories.map((cat) => {
+          const mappedTitle = PREVIOUS_DEFAULT_TITLES[cat.title];
+          const targetTitle = mappedTitle || cat.title;
+          const nextDesc = defaultByTitle.get(targetTitle);
+          const prevDesc = PREVIOUS_DEFAULT_DESCRIPTIONS[cat.title];
+
+          const isDefaultDescription =
+            Boolean(nextDesc) && (cat.description === nextDesc || cat.description === prevDesc);
+
+          const shouldUpdateTitle = Boolean(mappedTitle) && isDefaultDescription;
+          const shouldUpdateDesc = Boolean(nextDesc) && Boolean(prevDesc) && cat.description === prevDesc;
+
+          if (shouldUpdateTitle || shouldUpdateDesc) {
+            const updatedTitle = shouldUpdateTitle ? targetTitle : cat.title;
+            const updatedDesc = shouldUpdateDesc && nextDesc ? nextDesc : cat.description;
+            updates.push({ id: cat.id, title: updatedTitle, description: updatedDesc });
+            return { ...cat, title: updatedTitle, description: updatedDesc };
+          }
+          return cat;
+        });
+
+        if (updates.length > 0) {
+          await Promise.all(
+            updates.map((u) =>
+              supabase!
+                .from('categories')
+                .update({ title: u.title, description: u.description })
+                .eq('id', u.id)
+            )
+          );
+        }
       }
 
       let currentEventState = (stateRes.data as EventState | null) || null;

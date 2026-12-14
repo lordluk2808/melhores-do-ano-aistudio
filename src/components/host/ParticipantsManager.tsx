@@ -126,7 +126,7 @@ export function ParticipantsManager({ participants, onRefresh }: ParticipantsMan
             Participantes da Premiação
           </h1>
           <p className="mt-1.5 text-sm text-slate-300">
-            Edite, organize ou adicione os familiares com foto para o tapete vermelho.
+            Edite, organize ou adicione os familiares com uma foto engraçada ou divertida para o tapete vermelho.
           </p>
         </div>
         <div className="text-sm text-slate-300 tabular-nums">
@@ -162,7 +162,7 @@ export function ParticipantsManager({ participants, onRefresh }: ParticipantsMan
 
           <div className="md:col-span-5">
             <label htmlFor="participant-avatar" className="block text-xs font-medium text-slate-300 mb-2">
-              Foto (envie um arquivo ou cole uma URL)
+              Foto engraçada ou divertida (envie um arquivo ou cole uma URL)
             </label>
             <div className="flex items-center gap-2">
               <input
@@ -170,7 +170,7 @@ export function ParticipantsManager({ participants, onRefresh }: ParticipantsMan
                 type="text"
                 value={avatarUrl}
                 onChange={(e) => setAvatarUrl(e.target.value)}
-                placeholder="https://... ou clique na câmera"
+                placeholder="https://... ou envie uma foto divertida"
                 className="w-full min-h-[44px] rounded-xl bg-slate-950 border border-slate-800 px-4 py-2.5 text-sm text-slate-100 placeholder:text-slate-500 focus:border-amber-400 focus:outline-none"
               />
               <input

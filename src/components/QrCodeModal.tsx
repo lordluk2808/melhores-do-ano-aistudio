@@ -51,7 +51,7 @@ export function QrCodeModal({ isOpen, onClose, voteUrl }: QrCodeModalProps) {
             Credencial da Plateia
           </h2>
           <p className="mt-1.5 text-sm text-slate-300 max-w-xs">
-            Aponte a câmera do celular para acessar sua credencial VIP, cadastrar sua foto e votar ao vivo.
+            Aponte a câmera do celular para acessar sua credencial VIP, colocar uma foto engraçada ou divertida e votar ao vivo.
           </p>
 
           <div className="mt-6 rounded-2xl bg-[#F3E5AB] p-4 shadow-[0_0_36px_rgba(212,175,55,0.28)] ring-2 ring-[#D4AF37]">

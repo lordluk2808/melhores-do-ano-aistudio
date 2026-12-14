@@ -1,4 +1,4 @@
-import { Database, QrCode, X } from 'lucide-react';
+import { Database, QrCode, Volume2, VolumeX, X } from 'lucide-react';
 import { useState } from 'react';
 import schemaSql from '../../../supabase/schema.sql?raw';
 import { useCeremonyData } from '../../hooks/useCeremonyData';
@@ -17,6 +17,7 @@ export function HostView() {
   const [qrOpen, setQrOpen] = useState(false);
   const [sqlOpen, setSqlOpen] = useState(false);
   const [copiedSql, setCopiedSql] = useState(false);
+  const [muted, setMuted] = useState(false);
 
   const {
     participants,
@@ -73,10 +74,17 @@ export function HostView() {
     }
   };
 
+  const allCompleted = categories.length > 0 && categories.every((c) => Boolean(c.winner_id));
+  const isPodiumStage =
+    activeTab === 'stage' &&
+    eventState?.status === 'lobby' &&
+    allCompleted &&
+    participants.length > 0;
   const isTieBackdrop = activeTab === 'stage' && eventState?.status === 'tie_breaker';
   const isCenterSpotlight =
-    activeTab === 'stage' &&
-    (eventState?.status === 'revealing' || eventState?.status === 'winner');
+    isPodiumStage ||
+    (activeTab === 'stage' &&
+      (eventState?.status === 'revealing' || eventState?.status === 'winner'));
 
   return (
     <div
@@ -87,7 +95,9 @@ export function HostView() {
       {/* Background padrão animado: Holofotes de Estreia + Poeira Dourada */}
       <AnimatedPremiereBackdrop
         variant={isTieBackdrop ? 'tie' : isCenterSpotlight ? 'spotlight' : 'default'}
-        highDust={activeTab === 'stage' && eventState?.status === 'winner'}
+        highDust={
+          isPodiumStage || (activeTab === 'stage' && eventState?.status === 'winner')
+        }
       />
 
       {/* Top Bar Contract: Zone 1 (Wordmark) — Zone 2 (3 nav tabs) — Zone 3 (1 Primary CTA) */}
@@ -137,7 +147,24 @@ export function HostView() {
             </button>
           </nav>
 
-          <div className="shrink-0">
+          <div className="flex items-center gap-2.5 shrink-0">
+            <button
+              type="button"
+              onClick={() => setMuted((m) => !m)}
+              aria-label={muted ? 'Ativar áudio da cerimônia' : 'Silenciar áudio da cerimônia'}
+              title={muted ? 'Som desligado' : 'Áudio da Cerimônia'}
+              className="gala-card min-h-[42px] px-3 py-2 rounded-xl text-xs font-medium text-[#F3E5AB] hover:border-[#D4AF37]/60 transition-colors inline-flex items-center gap-2 whitespace-nowrap shrink-0"
+            >
+              {muted ? (
+                <VolumeX className="h-4 w-4 text-slate-400" />
+              ) : (
+                <Volume2 className="h-4 w-4 text-[#D4AF37]" />
+              )}
+              <span className="hidden md:inline">
+                {muted ? 'Som desligado' : 'Áudio da Cerimônia'}
+              </span>
+            </button>
+
             <button
               type="button"
               onClick={() => setQrOpen(true)}
@@ -161,6 +188,7 @@ export function HostView() {
             categories={categories}
             eventState={eventState}
             votes={votes}
+            muted={muted}
             onStartCategory={handleStartCategory}
             onOpenParticipants={() => setActiveTab('participants')}
             onRefresh={refreshAll}
@@ -171,6 +199,7 @@ export function HostView() {
           <CategoriesManager
             categories={categories}
             participants={participants}
+            votes={votes}
             onRefresh={refreshAll}
             onStartCategory={handleStartCategory}
           />

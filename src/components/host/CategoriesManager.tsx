@@ -1,13 +1,19 @@
-import { Award, Check, Pencil, Play, Plus, RotateCcw, Sparkles, Trash2, X } from 'lucide-react';
+import { Award, Check, Heart, Laugh, Pencil, Play, Plus, RotateCcw, Sparkles, Trash2, X } from 'lucide-react';
 import { type FormEvent, useState } from 'react';
-import { DEFAULT_CATEGORIES } from '../../lib/defaultCategories';
-import { resetCompetitionToDefaults } from '../../lib/resetCompetition';
+import {
+  CATEGORY_PACKS,
+  type CategoryPackId,
+  detectActiveCategoryPack,
+  getCategoryOriginLabel,
+} from '../../lib/defaultCategories';
+import { applyCategoryBase, resetCompetitionToDefaults } from '../../lib/resetCompetition';
 import { supabase } from '../../lib/supabase';
-import type { Category, Participant } from '../../types';
+import type { Category, Participant, Vote } from '../../types';
 
 interface CategoriesManagerProps {
   categories: Category[];
   participants: Participant[];
+  votes: Vote[];
   onRefresh: () => Promise<void>;
   onStartCategory: (categoryId: string) => Promise<void>;
 }
@@ -15,6 +21,7 @@ interface CategoriesManagerProps {
 export function CategoriesManager({
   categories,
   participants,
+  votes,
   onRefresh,
   onStartCategory,
 }: CategoriesManagerProps) {
@@ -32,8 +39,13 @@ export function CategoriesManager({
   const [resetting, setResetting] = useState(false);
   const [confirmNewCompetition, setConfirmNewCompetition] = useState(false);
   const [resettingCompetition, setResettingCompetition] = useState(false);
+  const [switchingPack, setSwitchingPack] = useState<CategoryPackId | null>(null);
+  const [pendingPackSwitch, setPendingPackSwitch] = useState<CategoryPackId | null>(null);
+  const [resetPackId, setResetPackId] = useState<CategoryPackId>('meme');
 
   const participantMap = new Map(participants.map((p) => [p.id, p]));
+  const activePack = detectActiveCategoryPack(categories);
+  const hasProgress = votes.length > 0 || categories.some((c) => Boolean(c.winner_id));
 
   const handleAddCategory = async (e: FormEvent) => {
     e.preventDefault();
@@ -110,12 +122,25 @@ export function CategoriesManager({
     }
   };
 
-  const handleRestoreDefaults = async () => {
+  const handleSwitchBase = async (packId: CategoryPackId, confirmed = false) => {
     if (!supabase) return;
-    setSaving(true);
-    await supabase.from('categories').insert(DEFAULT_CATEGORIES);
-    await onRefresh();
-    setSaving(false);
+    if (hasProgress && !confirmed) {
+      setPendingPackSwitch(packId);
+      return;
+    }
+
+    setSwitchingPack(packId);
+    setError(null);
+    try {
+      await applyCategoryBase(packId);
+      setPendingPackSwitch(null);
+      setResetPackId(packId);
+      await onRefresh();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Erro ao trocar a base da cerimônia.');
+    } finally {
+      setSwitchingPack(null);
+    }
   };
 
   const handleResetCeremony = async () => {
@@ -142,11 +167,11 @@ export function CategoriesManager({
     await onRefresh();
   };
 
-  const handleNewCompetition = async () => {
+  const handleNewCompetition = async (packId: CategoryPackId) => {
     setResettingCompetition(true);
     setError(null);
     try {
-      await resetCompetitionToDefaults();
+      await resetCompetitionToDefaults(packId);
       setConfirmNewCompetition(false);
       await onRefresh();
     } catch (err) {
@@ -175,12 +200,12 @@ export function CategoriesManager({
           {categories.length === 0 && (
             <button
               type="button"
-              onClick={handleRestoreDefaults}
-              disabled={saving}
+              onClick={() => handleSwitchBase('meme', true)}
+              disabled={switchingPack !== null}
               className="min-h-[44px] px-4 py-2 rounded-xl bg-amber-400/15 text-amber-300 border border-amber-400/30 text-xs font-semibold hover:bg-amber-400/25 transition-colors flex items-center gap-2 whitespace-nowrap"
             >
               <Sparkles className="h-4 w-4" />
-              <span>Carregar 10 Categorias Padrão</span>
+              <span>Carregar Categorias Meme</span>
             </button>
           )}
 
@@ -218,13 +243,22 @@ export function CategoriesManager({
           )}
 
           {confirmNewCompetition ? (
-            <div className="flex flex-wrap items-center gap-2 rounded-xl bg-rose-950/60 border border-rose-500/40 px-3 py-1.5">
+            <div className="flex flex-wrap items-center gap-2 rounded-xl bg-rose-950/60 border border-rose-500/40 px-3.5 py-2">
               <span className="text-xs text-rose-200">
-                Apagar campeões, votos, participantes e manter só as 10 categorias padrão?
+                Resetar tudo e iniciar nova competição com:
               </span>
+              <select
+                aria-label="Base da nova competição"
+                value={resetPackId}
+                onChange={(e) => setResetPackId(e.target.value as CategoryPackId)}
+                className="min-h-[34px] rounded-lg bg-[#070709] border border-rose-400/40 px-2.5 text-xs text-[#F3E5AB] focus:outline-none"
+              >
+                <option value="meme">10 Categorias Meme</option>
+                <option value="recognition">10 Reconhecimentos</option>
+              </select>
               <button
                 type="button"
-                onClick={handleNewCompetition}
+                onClick={() => handleNewCompetition(resetPackId)}
                 disabled={resettingCompetition}
                 className="min-h-[36px] px-3 rounded-lg bg-rose-500 text-white text-xs font-semibold hover:bg-rose-400 whitespace-nowrap"
               >
@@ -242,6 +276,9 @@ export function CategoriesManager({
             <button
               type="button"
               onClick={() => {
+                if (activePack === 'meme' || activePack === 'recognition') {
+                  setResetPackId(activePack);
+                }
                 setConfirmNewCompetition(true);
                 setConfirmReset(false);
               }}
@@ -253,6 +290,119 @@ export function CategoriesManager({
           )}
         </div>
       </div>
+
+      {/* Seletor de Base da Cerimônia (Meme vs Reconhecimentos) */}
+      <section className="mt-8 space-y-4">
+        <div className="flex flex-wrap items-end justify-between gap-2">
+          <div>
+            <p className="text-[11px] font-semibold uppercase tracking-[0.2em] text-[#D4AF37]">
+              Escolha do Apresentador
+            </p>
+            <h2 className="mt-0.5 font-display text-xl font-bold text-[#F3E5AB]">
+              Base da Cerimônia
+            </h2>
+          </div>
+          <p className="text-xs text-slate-400">
+            Selecione qual pacote de 10 categorias usar como base (os participantes são mantidos).
+          </p>
+        </div>
+
+        <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
+          {(['meme', 'recognition'] as CategoryPackId[]).map((packId) => {
+            const pack = CATEGORY_PACKS[packId];
+            const isActive = activePack === packId;
+            const isSwitching = switchingPack === packId;
+            const Icon = packId === 'meme' ? Laugh : Heart;
+
+            return (
+              <div
+                key={packId}
+                className={`rounded-3xl p-5 flex flex-col justify-between gap-4 transition-all ${
+                  isActive
+                    ? 'gala-card-gold ring-1 ring-[#D4AF37]/60'
+                    : 'gala-card hover:border-[#D4AF37]/45'
+                }`}
+              >
+                <div className="space-y-2">
+                  <div className="flex items-center justify-between gap-3">
+                    <div className="flex items-center gap-2.5">
+                      <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-[#D4AF37]/15 border border-[#D4AF37]/30 text-[#F3E5AB]">
+                        <Icon className="h-5 w-5 text-[#D4AF37]" />
+                      </div>
+                      <div>
+                        <h3 className="font-display text-lg font-bold text-[#F3E5AB]">
+                          {pack.name}
+                        </h3>
+                        <p className="text-[11px] uppercase tracking-[0.16em] text-[#D4AF37]/85">
+                          10 categorias
+                        </p>
+                      </div>
+                    </div>
+
+                    {isActive && (
+                      <span className="inline-flex items-center gap-1 text-xs font-semibold text-[#F3E5AB]">
+                        <Check className="h-4 w-4 text-[#D4AF37]" />
+                        <span>Base Ativa</span>
+                      </span>
+                    )}
+                  </div>
+
+                  <p className="text-sm text-slate-300 leading-relaxed">{pack.subtitle}</p>
+                </div>
+
+                <div className="flex items-center justify-between gap-3 pt-1 border-t border-[#D4AF37]/15">
+                  <span className="text-xs text-slate-400 truncate">
+                    Ex: {pack.categories.slice(0, 2).map((c) => c.title).join(', ')}...
+                  </span>
+
+                  <button
+                    type="button"
+                    disabled={switchingPack !== null || isActive}
+                    onClick={() => handleSwitchBase(packId)}
+                    className={`min-h-[40px] px-4 py-2 rounded-xl text-xs font-bold transition-all whitespace-nowrap ${
+                      isActive
+                        ? 'bg-[#D4AF37]/15 text-[#F3E5AB]/70 border border-[#D4AF37]/25 cursor-default'
+                        : 'btn-liquid-gold shimmer-gold'
+                    }`}
+                  >
+                    {isSwitching
+                      ? 'Aplicando...'
+                      : isActive
+                      ? 'Em Uso'
+                      : 'Usar como Base'}
+                  </button>
+                </div>
+              </div>
+            );
+          })}
+        </div>
+
+        {pendingPackSwitch && (
+          <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl bg-amber-950/40 border border-[#D4AF37]/40 px-4 py-3">
+            <p className="text-xs sm:text-sm text-[#F3E5AB]">
+              Já existem votos ou vencedores registrados. Trocar para{' '}
+              <strong>{CATEGORY_PACKS[pendingPackSwitch].name}</strong> apagará os votos atuais das categorias (mantendo os participantes).
+            </p>
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                disabled={switchingPack !== null}
+                onClick={() => handleSwitchBase(pendingPackSwitch, true)}
+                className="btn-liquid-gold min-h-[38px] px-4 rounded-xl text-xs font-bold whitespace-nowrap"
+              >
+                {switchingPack ? 'Trocando...' : 'Confirmar Troca'}
+              </button>
+              <button
+                type="button"
+                onClick={() => setPendingPackSwitch(null)}
+                className="min-h-[38px] px-3 text-xs text-slate-300 hover:text-white"
+              >
+                Cancelar
+              </button>
+            </div>
+          </div>
+        )}
+      </section>
 
       {/* Formulário Nova Categoria */}
       <form
@@ -369,6 +519,14 @@ export function CategoriesManager({
                       <span className="font-semibold text-amber-400">
                         {String(index + 1).padStart(2, '0')}
                       </span>
+                      {getCategoryOriginLabel(cat.title) && (
+                        <>
+                          <span aria-hidden="true">·</span>
+                          <span className="text-[#F3E5AB]/75">
+                            {getCategoryOriginLabel(cat.title)}
+                          </span>
+                        </>
+                      )}
                       {winner && (
                         <>
                           <span aria-hidden="true">·</span>

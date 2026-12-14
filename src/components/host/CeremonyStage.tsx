@@ -8,25 +8,29 @@ import {
   Sparkles,
   Trophy,
   Users,
-  Volume2,
-  VolumeX,
 } from 'lucide-react';
 import { motion } from 'motion/react';
 import { QRCodeSVG } from 'qrcode.react';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { playCountdownTick, playTieAlertSound, playWinnerFanfare } from '../../lib/sound';
-import { resetCompetitionToDefaults } from '../../lib/resetCompetition';
+import {
+  CATEGORY_PACKS,
+  type CategoryPackId,
+  detectActiveCategoryPack,
+} from '../../lib/defaultCategories';
+import { applyCategoryBase, resetCompetitionToDefaults } from '../../lib/resetCompetition';
 import { supabase } from '../../lib/supabase';
+import familyTrophyImg from '../../assets/images/family_trophy_award_1797270919180.jpg';
 import type { Category, EventState, Participant, Vote } from '../../types';
 import { ParticipantAvatar } from '../ParticipantAvatar';
-
-const TROPHY_STATUE_SRC = '/src/assets/images/golden_trophy_statue_1797257015598.jpg';
+import { FinalPodium } from './FinalPodium';
 
 interface CeremonyStageProps {
   participants: Participant[];
   categories: Category[];
   eventState: EventState;
   votes: Vote[];
+  muted: boolean;
   onStartCategory: (categoryId: string) => Promise<void>;
   onOpenParticipants: () => void;
   onRefresh: () => Promise<void>;
@@ -120,18 +124,21 @@ export function CeremonyStage({
   categories,
   eventState,
   votes,
+  muted,
   onStartCategory,
   onOpenParticipants,
   onRefresh,
 }: CeremonyStageProps) {
   const [selectedLobbyCategoryId, setSelectedLobbyCategoryId] = useState<string>('');
-  const [muted, setMuted] = useState<boolean>(false);
   const [countdown, setCountdown] = useState<number>(3);
   const [tieRoundActive, setTieRoundActive] = useState<boolean>(false);
   const [stageNotice, setStageNotice] = useState<string | null>(null);
   const [trophyFailed, setTrophyFailed] = useState(false);
   const [confirmNewCompetition, setConfirmNewCompetition] = useState(false);
   const [resettingCompetition, setResettingCompetition] = useState(false);
+  const [showLobbyFromPodium, setShowLobbyFromPodium] = useState(false);
+  const [switchingBase, setSwitchingBase] = useState<CategoryPackId | null>(null);
+  const [resetPackId, setResetPackId] = useState<CategoryPackId>('meme');
 
   const pendingWinnerRef = useRef<{ winnerId: string; voteCount: number } | null>(null);
   const lastCelebratedKeyRef = useRef<string>('');
@@ -175,11 +182,10 @@ export function CeremonyStage({
     );
   }, [votes, eventState.active_category_id, eventState.round]);
 
-  const votersWhoVotedNames = useMemo(() => {
-    return currentRoundVotes
-      .map((v) => participantMap.get(v.voter_id)?.name)
-      .filter((n): n is string => Boolean(n));
-  }, [currentRoundVotes, participantMap]);
+  const missingVoters = useMemo(() => {
+    const votedIds = new Set(currentRoundVotes.map((v) => v.voter_id));
+    return participants.filter((p) => !votedIds.has(p.id));
+  }, [currentRoundVotes, participants]);
 
   const tiedParticipants = useMemo(() => {
     return (eventState.tied_candidates || [])
@@ -412,40 +418,44 @@ export function CeremonyStage({
 
   const wonCount = categories.filter((c) => Boolean(c.winner_id)).length;
   const allCompleted = categories.length > 0 && wonCount === categories.length;
+  const activePack = detectActiveCategoryPack(categories);
+  const canSwitchBaseOnStage = wonCount === 0 && votes.length === 0;
+
+  const handleStageBaseSwitch = async (packId: CategoryPackId) => {
+    if (!canSwitchBaseOnStage || activePack === packId || switchingBase !== null) return;
+    setSwitchingBase(packId);
+    try {
+      await applyCategoryBase(packId);
+      setSelectedLobbyCategoryId('');
+      await onRefresh();
+    } finally {
+      setSwitchingBase(null);
+    }
+  };
+
+  useEffect(() => {
+    if (eventState.status !== 'lobby') {
+      setShowLobbyFromPodium(false);
+    }
+  }, [eventState.status]);
 
   return (
     <div className="relative min-h-[calc(100vh-73px)] overflow-hidden">
-
-      {/* Stage Subtle Top Controls */}
-      <div className="relative z-10 mx-auto max-w-6xl px-4 pt-5 sm:px-6 lg:px-8 flex items-center justify-between gap-4">
-        <div className="flex items-center gap-3 text-xs tracking-wider text-slate-300 tabular-nums">
-          <span>
-            {participants.length} {participants.length === 1 ? 'convidado' : 'convidados'}
-          </span>
-          <span aria-hidden="true" className="text-[#D4AF37]">·</span>
-          <span>
-            {wonCount} de {categories.length} estatuetas entregues
-          </span>
-        </div>
-
-        <button
-          type="button"
-          onClick={() => setMuted((m) => !m)}
-          aria-label={muted ? 'Ativar som da cerimônia' : 'Silenciar som da cerimônia'}
-          className="gala-card min-h-[40px] px-3.5 py-1.5 rounded-xl text-xs text-[#F3E5AB] hover:border-[#D4AF37]/60 transition-colors flex items-center gap-2 whitespace-nowrap"
-        >
-          {muted ? (
-            <VolumeX className="h-4 w-4 text-slate-400" />
-          ) : (
-            <Volume2 className="h-4 w-4 text-[#D4AF37]" />
-          )}
-          <span className="hidden sm:inline">{muted ? 'Som desligado' : 'Áudio da Cerimônia'}</span>
-        </button>
-      </div>
-
-      <div className="relative z-10 mx-auto max-w-6xl px-4 py-8 sm:px-6 lg:px-8">
-        {/* ================= ATO I: O TAPETE VERMELHO (LOBBY & QR CODE) ================= */}
-        {eventState.status === 'lobby' && (
+      <div className="relative z-10 mx-auto max-w-6xl px-4 pt-5 pb-10 sm:px-6 sm:pt-7 lg:px-8">
+        {/* ================= PÓDIO FINAL (TODAS AS CATEGORIAS VOTADAS) ================= */}
+        {eventState.status === 'lobby' &&
+        allCompleted &&
+        !showLobbyFromPodium &&
+        participants.length > 0 ? (
+          <FinalPodium
+            participants={participants}
+            categories={categories}
+            votes={votes}
+            muted={muted}
+            onShowLobby={() => setShowLobbyFromPodium(true)}
+            onRefresh={onRefresh}
+          />
+        ) : eventState.status === 'lobby' && (
           <motion.div
             initial={{ opacity: 0, y: 12 }}
             animate={{ opacity: 1, y: 0 }}
@@ -496,6 +506,36 @@ export function CeremonyStage({
                   </div>
                 ) : (
                   <div className="gala-card-gold rounded-3xl p-6 space-y-4">
+                    {canSwitchBaseOnStage && (
+                      <div className="pb-3 border-b border-[#D4AF37]/20">
+                        <p className="text-[11px] font-medium uppercase tracking-[0.16em] text-[#F3E5AB]/80 mb-2">
+                          Base da Cerimônia:
+                        </p>
+                        <div className="grid grid-cols-2 gap-2">
+                          {(['meme', 'recognition'] as CategoryPackId[]).map((packId) => {
+                            const isSelected = activePack === packId;
+                            return (
+                              <button
+                                key={packId}
+                                type="button"
+                                disabled={switchingBase !== null || isSelected}
+                                onClick={() => handleStageBaseSwitch(packId)}
+                                className={`min-h-[42px] px-3 py-2 rounded-xl text-xs font-bold transition-all text-center ${
+                                  isSelected
+                                    ? 'btn-liquid-gold'
+                                    : 'gala-card text-slate-300 hover:text-[#F3E5AB] hover:border-[#D4AF37]/50'
+                                }`}
+                              >
+                                {switchingBase === packId
+                                  ? 'Carregando...'
+                                  : CATEGORY_PACKS[packId].shortName}
+                              </button>
+                            );
+                          })}
+                        </div>
+                      </div>
+                    )}
+
                     <div>
                       <label
                         htmlFor="lobby-category-select"
@@ -531,6 +571,17 @@ export function CeremonyStage({
                         <Play className="h-5 w-5 fill-current" />
                         <span>Iniciar Categoria</span>
                       </button>
+
+                      {allCompleted && (
+                        <button
+                          type="button"
+                          onClick={() => setShowLobbyFromPodium(false)}
+                          className="gala-card min-h-[50px] px-5 py-3 rounded-xl text-sm font-semibold text-[#F3E5AB] hover:border-[#D4AF37] transition-colors inline-flex items-center gap-2 whitespace-nowrap"
+                        >
+                          <Trophy className="h-4 w-4 text-[#D4AF37]" />
+                          <span>Voltar ao Pódio Final</span>
+                        </button>
+                      )}
                     </div>
                   </div>
                 )}
@@ -620,15 +671,24 @@ export function CeremonyStage({
                   {confirmNewCompetition ? (
                     <div className="flex flex-wrap items-center gap-2 rounded-xl bg-rose-950/60 border border-rose-500/40 px-3.5 py-2">
                       <span className="text-xs text-rose-200">
-                        Resetar campeões, votos, participantes e manter só as 10 categorias padrão?
+                        Resetar tudo e iniciar nova competição com:
                       </span>
+                      <select
+                        aria-label="Base da nova competição"
+                        value={resetPackId}
+                        onChange={(e) => setResetPackId(e.target.value as CategoryPackId)}
+                        className="min-h-[34px] rounded-lg bg-[#070709] border border-rose-400/40 px-2.5 text-xs text-[#F3E5AB] focus:outline-none"
+                      >
+                        <option value="meme">10 Categorias Meme</option>
+                        <option value="recognition">10 Reconhecimentos</option>
+                      </select>
                       <button
                         type="button"
                         disabled={resettingCompetition}
                         onClick={async () => {
                           setResettingCompetition(true);
                           try {
-                            await resetCompetitionToDefaults();
+                            await resetCompetitionToDefaults(resetPackId);
                             setConfirmNewCompetition(false);
                             await onRefresh();
                           } finally {
@@ -650,7 +710,12 @@ export function CeremonyStage({
                   ) : (
                     <button
                       type="button"
-                      onClick={() => setConfirmNewCompetition(true)}
+                      onClick={() => {
+                        if (activePack === 'meme' || activePack === 'recognition') {
+                          setResetPackId(activePack);
+                        }
+                        setConfirmNewCompetition(true);
+                      }}
                       className="gala-card min-h-[42px] px-4 py-2 rounded-xl text-xs font-semibold text-[#F3E5AB] hover:border-rose-400/60 transition-colors inline-flex items-center gap-2 whitespace-nowrap"
                     >
                       <RotateCcw className="h-3.5 w-3.5 text-[#D4AF37]" />
@@ -724,10 +789,23 @@ export function CeremonyStage({
                 total={participants.length}
               />
 
-              {votersWhoVotedNames.length > 0 && (
-                <p className="text-xs tracking-wide text-slate-300 leading-relaxed max-w-xl mx-auto">
-                  Votos depositados: {votersWhoVotedNames.join(' · ')}
-                </p>
+              {participants.length > 0 && (
+                <div className="space-y-1.5 max-w-xl mx-auto">
+                  {missingVoters.length > 0 ? (
+                    <>
+                      <p className="text-[11px] font-semibold uppercase tracking-[0.2em] text-[#D4AF37]">
+                        Falta votar ({missingVoters.length})
+                      </p>
+                      <p className="text-sm tracking-wide text-[#F3E5AB] leading-relaxed">
+                        {missingVoters.map((p) => p.name).join(' · ')}
+                      </p>
+                    </>
+                  ) : (
+                    <p className="text-xs font-medium tracking-wider uppercase text-[#F3E5AB]/90">
+                      Todos os participantes já votaram!
+                    </p>
+                  )}
+                </div>
               )}
 
               {stageNotice && (
@@ -835,10 +913,23 @@ export function CeremonyStage({
                     received={currentRoundVotes.length}
                     total={participants.length}
                   />
-                  {votersWhoVotedNames.length > 0 && (
-                    <p className="text-xs text-slate-300">
-                      Votos no desempate: {votersWhoVotedNames.join(' · ')}
-                    </p>
+                  {participants.length > 0 && (
+                    <div className="space-y-1">
+                      {missingVoters.length > 0 ? (
+                        <>
+                          <p className="text-[11px] font-semibold uppercase tracking-[0.2em] text-[#D4AF37]">
+                            Falta votar no desempate ({missingVoters.length})
+                          </p>
+                          <p className="text-sm tracking-wide text-[#F3E5AB] leading-relaxed">
+                            {missingVoters.map((p) => p.name).join(' · ')}
+                          </p>
+                        </>
+                      ) : (
+                        <p className="text-xs font-medium tracking-wider uppercase text-[#F3E5AB]/90">
+                          Todos os participantes já votaram no desempate!
+                        </p>
+                      )}
+                    </div>
                   )}
                   {stageNotice && (
                     <p className="text-sm text-rose-300" role="alert">
@@ -896,7 +987,7 @@ export function CeremonyStage({
             initial={{ opacity: 0, y: 20 }}
             animate={{ opacity: 1, y: 0 }}
             transition={{ duration: 0.45 }}
-            className="mx-auto max-w-4xl text-center py-4 sm:py-6"
+            className="mx-auto max-w-5xl text-center py-4 sm:py-6"
           >
             <div className="inline-flex items-center gap-2 text-[#D4AF37]">
               <Crown className="h-5 w-5" />
@@ -914,8 +1005,8 @@ export function CeremonyStage({
               </p>
             )}
 
-            <div className="gala-card-gold mt-8 rounded-3xl p-8 sm:p-10 grid grid-cols-1 gap-8 md:grid-cols-12 md:items-center">
-              <div className="md:col-span-7 flex flex-col items-center">
+            <div className="gala-card-gold mt-8 rounded-3xl p-7 sm:p-10 grid grid-cols-1 gap-8 md:grid-cols-12 md:items-center">
+              <div className="md:col-span-6 flex flex-col items-center">
                 <div className="shimmer-gold relative rounded-full p-1.5 bg-gradient-to-br from-[#F3E5AB] via-[#D4AF37] to-[#FBBF24] shadow-[0_0_52px_rgba(212,175,55,0.4)]">
                   <ParticipantAvatar
                     name={winnerParticipant.name}
@@ -941,22 +1032,24 @@ export function CeremonyStage({
                 </p>
               </div>
 
-              <div className="md:col-span-5 flex flex-col items-center justify-center">
-                <div className="shimmer-gold relative w-52 h-52 sm:w-60 sm:h-60 rounded-3xl overflow-hidden border border-[#D4AF37]/45 shadow-2xl">
+              <div className="md:col-span-6 flex flex-col items-center justify-center">
+                <div className="shimmer-gold relative w-64 sm:w-72 lg:w-[21rem] aspect-[3/4] rounded-3xl overflow-hidden border border-[#D4AF37]/55 shadow-[0_0_54px_rgba(212,175,55,0.28)]">
                   {!trophyFailed ? (
                     <img
-                      src={TROPHY_STATUE_SRC}
-                      alt="Troféu dourado oficial da premiação"
-                      referrerPolicy="no-referrer"
+                      src={familyTrophyImg}
+                      alt="Troféu dourado oficial da família com árvore e coração em ouro"
                       onError={() => setTrophyFailed(true)}
                       className="h-full w-full object-cover"
                     />
                   ) : (
                     <div className="h-full w-full flex items-center justify-center bg-[#070709] text-[#D4AF37]">
-                      <Trophy className="h-20 w-20" />
+                      <Trophy className="h-24 w-24" />
                     </div>
                   )}
                 </div>
+                <p className="mt-3 text-[11px] font-semibold uppercase tracking-[0.22em] text-[#D4AF37]/85">
+                  Troféu Oficial da Família
+                </p>
               </div>
             </div>
 
@@ -969,7 +1062,7 @@ export function CeremonyStage({
                 <span>
                   {categories.some((c) => !c.winner_id && c.id !== activeCategory.id)
                     ? 'Próxima Categoria'
-                    : 'Encerrar no Tapete Vermelho'}
+                    : 'Ver Pódio Final'}
                 </span>
                 <ArrowRight className="h-5 w-5" />
               </button>
