@@ -3,6 +3,7 @@ import { useState } from 'react';
 import schemaSql from '../../../supabase/schema.sql?raw';
 import { useCeremonyData } from '../../hooks/useCeremonyData';
 import { isSupabaseConfigured, supabase } from '../../lib/supabase';
+import { AnimatedPremiereBackdrop } from '../AnimatedPremiereBackdrop';
 import { QrCodeModal } from '../QrCodeModal';
 import { SupabaseSetupNotice } from '../SupabaseSetupNotice';
 import { CategoriesManager } from './CategoriesManager';
@@ -43,7 +44,6 @@ export function HostView() {
 
   const handleStartCategory = async (categoryId: string) => {
     if (!supabase) return;
-    // Start voting on the chosen category with a fresh round number
     const existingVotesForCat = votes.filter((v) => v.category_id === categoryId);
     const maxRound = existingVotesForCat.reduce((max, v) => Math.max(max, v.round || 1), 0);
     const nextRound = maxRound + 1;
@@ -73,27 +73,42 @@ export function HostView() {
     }
   };
 
+  const isTieBackdrop = activeTab === 'stage' && eventState?.status === 'tie_breaker';
+  const isCenterSpotlight =
+    activeTab === 'stage' &&
+    (eventState?.status === 'revealing' || eventState?.status === 'winner');
+
   return (
-    <div className="min-h-screen bg-slate-950 text-slate-100 flex flex-col">
+    <div
+      className={`relative min-h-screen text-slate-100 flex flex-col ${
+        isTieBackdrop ? 'gala-backdrop-tie' : 'gala-backdrop'
+      }`}
+    >
+      {/* Background padrão animado: Holofotes de Estreia + Poeira Dourada */}
+      <AnimatedPremiereBackdrop
+        variant={isTieBackdrop ? 'tie' : isCenterSpotlight ? 'spotlight' : 'default'}
+        highDust={activeTab === 'stage' && eventState?.status === 'winner'}
+      />
+
       {/* Top Bar Contract: Zone 1 (Wordmark) — Zone 2 (3 nav tabs) — Zone 3 (1 Primary CTA) */}
-      <header className="sticky top-0 z-30 border-b border-slate-800/80 bg-slate-950/90 backdrop-blur-md">
+      <header className="sticky top-0 z-30 border-b border-[#D4AF37]/20 bg-[#070709]/85 backdrop-blur-xl">
         <div className="mx-auto max-w-7xl px-4 sm:px-6 lg:px-8 h-[72px] flex items-center justify-between gap-8">
           <button
             type="button"
             onClick={() => setActiveTab('stage')}
-            className="font-display text-lg sm:text-xl font-bold tracking-tight text-amber-400 whitespace-nowrap shrink-0 text-left"
+            className="font-display text-lg sm:text-xl font-bold tracking-wider text-liquid-gold whitespace-nowrap shrink-0 text-left"
           >
             Melhores do Ano
           </button>
 
-          <nav className="flex items-center gap-4 sm:gap-6 text-sm font-medium overflow-x-auto">
+          <nav className="flex items-center gap-4 sm:gap-7 text-sm font-medium overflow-x-auto">
             <button
               type="button"
               onClick={() => setActiveTab('stage')}
-              className={`py-2 whitespace-nowrap shrink-0 transition-colors border-b-2 ${
+              className={`py-2 whitespace-nowrap shrink-0 transition-colors border-b-2 tracking-wide ${
                 activeTab === 'stage'
-                  ? 'border-amber-400 text-slate-50'
-                  : 'border-transparent text-slate-400 hover:text-slate-100'
+                  ? 'border-[#D4AF37] text-[#F3E5AB]'
+                  : 'border-transparent text-slate-400 hover:text-[#F3E5AB]'
               }`}
             >
               Palco
@@ -101,10 +116,10 @@ export function HostView() {
             <button
               type="button"
               onClick={() => setActiveTab('participants')}
-              className={`py-2 whitespace-nowrap shrink-0 transition-colors border-b-2 ${
+              className={`py-2 whitespace-nowrap shrink-0 transition-colors border-b-2 tracking-wide ${
                 activeTab === 'participants'
-                  ? 'border-amber-400 text-slate-50'
-                  : 'border-transparent text-slate-400 hover:text-slate-100'
+                  ? 'border-[#D4AF37] text-[#F3E5AB]'
+                  : 'border-transparent text-slate-400 hover:text-[#F3E5AB]'
               }`}
             >
               Participantes
@@ -112,10 +127,10 @@ export function HostView() {
             <button
               type="button"
               onClick={() => setActiveTab('categories')}
-              className={`py-2 whitespace-nowrap shrink-0 transition-colors border-b-2 ${
+              className={`py-2 whitespace-nowrap shrink-0 transition-colors border-b-2 tracking-wide ${
                 activeTab === 'categories'
-                  ? 'border-amber-400 text-slate-50'
-                  : 'border-transparent text-slate-400 hover:text-slate-100'
+                  ? 'border-[#D4AF37] text-[#F3E5AB]'
+                  : 'border-transparent text-slate-400 hover:text-[#F3E5AB]'
               }`}
             >
               Categorias
@@ -126,19 +141,19 @@ export function HostView() {
             <button
               type="button"
               onClick={() => setQrOpen(true)}
-              className="min-h-[42px] px-4 py-2 rounded-xl bg-amber-400 text-slate-950 text-xs sm:text-sm font-semibold hover:bg-amber-300 transition-colors inline-flex items-center gap-2 whitespace-nowrap shrink-0"
+              className="btn-liquid-gold shimmer-gold min-h-[42px] px-4 py-2 rounded-xl text-xs sm:text-sm font-bold transition-all inline-flex items-center gap-2 whitespace-nowrap shrink-0"
             >
               <QrCode className="h-4 w-4" />
-              <span>QR Code</span>
+              <span>Convite QR</span>
             </button>
           </div>
         </div>
       </header>
 
-      <main className="flex-1">
+      <main className="relative z-10 flex-1">
         {loading || !eventState ? (
-          <div className="flex min-h-[60vh] items-center justify-center text-sm text-slate-400">
-            Conectando à cerimônia...
+          <div className="flex min-h-[60vh] items-center justify-center text-sm tracking-widest text-[#F3E5AB]/70">
+            Preparando o tapete vermelho...
           </div>
         ) : activeTab === 'stage' ? (
           <CeremonyStage
@@ -148,7 +163,6 @@ export function HostView() {
             votes={votes}
             onStartCategory={handleStartCategory}
             onOpenParticipants={() => setActiveTab('participants')}
-            onOpenQr={() => setQrOpen(true)}
             onRefresh={refreshAll}
           />
         ) : activeTab === 'participants' ? (
@@ -163,15 +177,15 @@ export function HostView() {
         )}
       </main>
 
-      <footer className="border-t border-slate-900 py-4 px-4 sm:px-6 lg:px-8">
-        <div className="mx-auto max-w-7xl flex flex-wrap items-center justify-between gap-4 text-xs text-slate-500">
-          <span>Melhores do Ano da Família · Modo Apresentação</span>
+      <footer className="relative z-10 border-t border-[#D4AF37]/15 py-4 px-4 sm:px-6 lg:px-8">
+        <div className="mx-auto max-w-7xl flex flex-wrap items-center justify-between gap-4 text-xs text-slate-400">
+          <span className="tracking-wider">Melhores do Ano da Família</span>
           <button
             type="button"
             onClick={() => setSqlOpen(true)}
-            className="inline-flex items-center gap-1.5 text-slate-400 hover:text-amber-300 transition-colors py-1"
+            className="inline-flex items-center gap-1.5 text-slate-400 hover:text-[#F3E5AB] transition-colors py-1"
           >
-            <Database className="h-3.5 w-3.5" />
+            <Database className="h-3.5 w-3.5 text-[#D4AF37]" />
             <span>Ver Script SQL do Supabase</span>
           </button>
         </div>
@@ -181,20 +195,20 @@ export function HostView() {
 
       {sqlOpen && (
         <div
-          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/85 backdrop-blur-md p-4"
+          className="fixed inset-0 z-50 flex items-center justify-center bg-[#070709]/85 backdrop-blur-xl p-4"
           role="dialog"
           aria-modal="true"
         >
-          <div className="relative w-full max-w-2xl rounded-2xl bg-slate-900 border border-slate-800 p-6 shadow-2xl">
+          <div className="gala-card-gold relative w-full max-w-2xl rounded-3xl p-6">
             <div className="flex items-center justify-between gap-4 mb-4">
-              <h2 className="font-display text-xl font-bold text-slate-100">
+              <h2 className="font-display text-xl font-bold text-liquid-gold">
                 Script SQL (Supabase)
               </h2>
               <div className="flex items-center gap-2">
                 <button
                   type="button"
                   onClick={handleCopySql}
-                  className="min-h-[38px] px-3.5 rounded-lg bg-amber-400 text-slate-950 text-xs font-semibold hover:bg-amber-300"
+                  className="btn-liquid-gold min-h-[38px] px-3.5 rounded-lg text-xs font-bold"
                 >
                   {copiedSql ? 'Copiado!' : 'Copiar SQL'}
                 </button>
@@ -202,13 +216,13 @@ export function HostView() {
                   type="button"
                   onClick={() => setSqlOpen(false)}
                   aria-label="Fechar"
-                  className="min-h-[38px] min-w-[38px] flex items-center justify-center rounded-lg text-slate-400 hover:bg-slate-800"
+                  className="min-h-[38px] min-w-[38px] flex items-center justify-center rounded-lg text-slate-400 hover:bg-white/5"
                 >
                   <X className="h-4 w-4" />
                 </button>
               </div>
             </div>
-            <pre className="max-h-96 overflow-auto rounded-xl bg-slate-950 border border-slate-800 p-4 text-xs font-mono-tabular text-slate-300">
+            <pre className="max-h-96 overflow-auto rounded-xl bg-[#070709] border border-[#D4AF37]/25 p-4 text-xs font-mono-tabular text-slate-300">
               {schemaSql}
             </pre>
           </div>

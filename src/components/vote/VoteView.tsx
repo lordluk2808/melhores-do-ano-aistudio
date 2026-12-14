@@ -1,18 +1,20 @@
 import {
+  Award,
   Camera,
   Check,
-  CheckCircle2,
   Crown,
+  Lock,
   Scale,
-  Trophy,
+  Sparkles,
+  Ticket,
   Tv,
   Upload,
-  UserPlus,
 } from 'lucide-react';
 import { type FormEvent, useEffect, useMemo, useRef, useState } from 'react';
 import { useCeremonyData } from '../../hooks/useCeremonyData';
 import { uploadParticipantAvatar } from '../../lib/avatarUpload';
 import { isSupabaseConfigured, supabase } from '../../lib/supabase';
+import { AnimatedPremiereBackdrop } from '../AnimatedPremiereBackdrop';
 import { ParticipantAvatar } from '../ParticipantAvatar';
 import { SupabaseSetupNotice } from '../SupabaseSetupNotice';
 
@@ -72,25 +74,27 @@ export function VoteView() {
   const [submitting, setSubmitting] = useState(false);
   const [submitError, setSubmitError] = useState<string | null>(null);
   const [localVotedMap, setLocalVotedMap] = useState<Record<string, string>>(getLocalVotedMap);
+  const lastVibratedRoundRef = useRef<string>('');
 
   const currentVoter = useMemo(
     () => participants.find((p) => p.id === voterId) || null,
     [participants, voterId]
   );
 
-  // Clear stale voterId if participant was removed by host
   useEffect(() => {
-    if (!loading && voterId && participants.length > 0 && !currentVoter) {
+    if (!loading && voterId && !currentVoter) {
       setVoterId('');
+      setSelectedCandidateId('');
+      setLocalVotedMap({});
       try {
         localStorage.removeItem(VOTER_STORAGE_KEY);
+        localStorage.removeItem(VOTED_ROUNDS_STORAGE_KEY);
       } catch {
         // ignore
       }
     }
-  }, [loading, voterId, participants, currentVoter]);
+  }, [loading, voterId, currentVoter]);
 
-  // Cleanup object URL preview
   useEffect(() => {
     return () => {
       if (regPreviewUrl) {
@@ -99,11 +103,30 @@ export function VoteView() {
     };
   }, [regPreviewUrl]);
 
-  // Reset selected candidate whenever category, status, or round changes
+  // Reset selected candidate and trigger subtle haptic vibration when voting or tie-breaker opens
   useEffect(() => {
     setSelectedCandidateId('');
     setSubmitError(null);
-  }, [eventState?.active_category_id, eventState?.status, eventState?.round]);
+
+    if (
+      currentVoter &&
+      eventState &&
+      (eventState.status === 'voting' || eventState.status === 'tie_breaker') &&
+      eventState.active_category_id
+    ) {
+      const vibKey = `${eventState.status}_${eventState.active_category_id}_${eventState.round}`;
+      if (lastVibratedRoundRef.current !== vibKey) {
+        lastVibratedRoundRef.current = vibKey;
+        if (typeof navigator !== 'undefined' && typeof navigator.vibrate === 'function') {
+          try {
+            navigator.vibrate(50);
+          } catch {
+            // ignore unsupported devices
+          }
+        }
+      }
+    }
+  }, [currentVoter, eventState]);
 
   const activeCategory = useMemo(
     () => categories.find((c) => c.id === eventState?.active_category_id) || null,
@@ -176,7 +199,7 @@ export function VoteView() {
 
     const trimmedName = regName.trim();
     if (!trimmedName) {
-      setRegError('Digite o seu nome para participar.');
+      setRegError('Digite o seu nome para emitir sua credencial.');
       return;
     }
 
@@ -281,56 +304,74 @@ export function VoteView() {
     setSubmitting(false);
   };
 
+  const isTieBackdrop = eventState?.status === 'tie_breaker';
+  const isCenterSpotlight =
+    eventState?.status === 'revealing' || eventState?.status === 'winner';
+
   return (
-    <div className="min-h-screen bg-slate-950 text-slate-100 flex flex-col">
-      {/* Isolated Mobile Header — no links to Host/TV */}
-      <header className="sticky top-0 z-30 h-[54px] border-b border-slate-800/80 bg-slate-950/90 backdrop-blur-md px-4 flex items-center justify-between gap-4">
-        <span className="font-display text-base font-bold text-amber-400 whitespace-nowrap shrink-0">
+    <div
+      className={`relative min-h-screen text-slate-100 flex flex-col ${
+        isTieBackdrop ? 'gala-backdrop-tie' : 'gala-backdrop'
+      }`}
+    >
+      <AnimatedPremiereBackdrop
+        variant={isTieBackdrop ? 'tie' : isCenterSpotlight ? 'spotlight' : 'default'}
+        highDust={eventState?.status === 'winner'}
+      />
+
+      {/* Isolated Mobile Header — Credencial VIP */}
+      <header className="sticky top-0 z-30 h-[54px] border-b border-[#D4AF37]/20 bg-[#070709]/85 backdrop-blur-xl px-4 flex items-center justify-between gap-4">
+        <span className="font-display text-sm sm:text-base font-bold tracking-wider text-liquid-gold whitespace-nowrap shrink-0">
           Melhores do Ano
         </span>
 
         {currentVoter ? (
           <div className="flex items-center gap-2 min-w-0">
-            <span className="text-xs text-slate-300 truncate max-w-[140px]">
+            <span className="text-xs text-[#F3E5AB] truncate max-w-[130px]">
               {currentVoter.name}
             </span>
             <button
               type="button"
               onClick={handleSwitchVoter}
-              className="min-h-[36px] px-2.5 rounded-lg bg-slate-900 border border-slate-800 text-xs font-medium text-amber-300 hover:bg-slate-800 whitespace-nowrap shrink-0"
+              className="min-h-[36px] px-2.5 rounded-lg bg-[#121218] border border-[#D4AF37]/30 text-xs font-medium text-[#F3E5AB] hover:border-[#D4AF37] whitespace-nowrap shrink-0"
             >
               Trocar
             </button>
           </div>
         ) : (
-          <span className="text-xs text-slate-400 whitespace-nowrap shrink-0">Participante</span>
+          <span className="text-[11px] uppercase tracking-[0.16em] text-[#D4AF37] whitespace-nowrap shrink-0">
+            Credencial VIP
+          </span>
         )}
       </header>
 
-      <main className="flex-1 mx-auto w-full max-w-2xl px-4 py-6 pb-28 sm:px-6">
+      <main className="relative z-10 flex-1 mx-auto w-full max-w-2xl px-4 py-6 pb-28 sm:px-6">
         {loading || !eventState ? (
-          <div className="flex min-h-[60vh] items-center justify-center text-sm text-slate-400">
-            Carregando premiação...
+          <div className="flex min-h-[60vh] items-center justify-center text-sm tracking-widest text-[#F3E5AB]/70">
+            Preparando sua credencial...
           </div>
         ) : !currentVoter ? (
-          /* ================= STEP 1: MOBILE REGISTRATION (NAME + PHOTO ONLY) ================= */
+          /* ================= ATO I (CELULAR): CREDENCIAL VIP — CADASTRO NOME + FOTO ================= */
           <div className="mx-auto max-w-md pt-2">
             <div className="text-center">
-              <div className="mx-auto mb-3 flex h-11 w-11 items-center justify-center rounded-xl bg-amber-400/10 text-amber-400">
-                <UserPlus className="h-5 w-5" />
+              <div className="mx-auto mb-3 flex h-11 w-11 items-center justify-center rounded-xl bg-[#D4AF37]/15 text-[#F3E5AB] ring-1 ring-[#D4AF37]/40">
+                <Ticket className="h-5 w-5" />
               </div>
-              <h1 className="font-display text-2xl sm:text-3xl font-bold text-slate-50">
-                Entre na Premiação
+              <p className="text-[11px] font-semibold uppercase tracking-[0.22em] text-[#D4AF37]">
+                Credencial VIP
+              </p>
+              <h1 className="mt-1 font-display text-2xl sm:text-3xl font-bold text-liquid-gold">
+                Tapete Vermelho
               </h1>
-              <p className="mt-1.5 text-sm text-slate-400">
-                Coloque seu nome e uma foto para participar e aguardar a votação.
+              <p className="mt-1.5 text-sm text-slate-300 tracking-wide">
+                Informe seu nome e sua foto para receber sua credencial na plateia.
               </p>
             </div>
 
             {!showExistingPicker ? (
               <form
                 onSubmit={handleRegisterParticipant}
-                className="mt-6 rounded-3xl bg-slate-900 border border-slate-800 p-6 space-y-5"
+                className="gala-card-gold mt-6 rounded-3xl p-6 space-y-5"
               >
                 {/* Photo Upload Circle */}
                 <div className="flex flex-col items-center gap-3">
@@ -348,29 +389,29 @@ export function VoteView() {
                     type="button"
                     onClick={() => photoInputRef.current?.click()}
                     aria-label="Escolher ou tirar foto"
-                    className="group relative rounded-full focus:outline-none focus-visible:ring-2 focus-visible:ring-amber-400"
+                    className="group relative rounded-full focus:outline-none focus-visible:ring-2 focus-visible:ring-[#FBBF24]"
                   >
                     {regPreviewUrl ? (
                       <ParticipantAvatar
-                        name={regName || 'Você'}
+                        name={regName || 'VIP'}
                         avatarUrl={regPreviewUrl}
                         size="xl"
                         goldFrame
                       />
                     ) : (
-                      <div className="h-28 w-28 rounded-full border-2 border-dashed border-slate-700 bg-slate-950 flex flex-col items-center justify-center gap-1.5 text-slate-400 group-hover:border-amber-400/70 group-hover:text-amber-300 transition-colors">
-                        <Camera className="h-7 w-7" />
-                        <span className="text-[11px] font-medium">Sua Foto</span>
+                      <div className="h-28 w-28 rounded-full border-2 border-dashed border-[#D4AF37]/50 bg-[#070709]/80 flex flex-col items-center justify-center gap-1.5 text-[#F3E5AB]/80 group-hover:border-[#FBBF24] transition-colors">
+                        <Camera className="h-7 w-7 text-[#D4AF37]" />
+                        <span className="text-[11px] font-medium tracking-wide">Sua Foto</span>
                       </div>
                     )}
-                    <span className="absolute -bottom-1 -right-1 flex h-9 w-9 items-center justify-center rounded-full bg-amber-400 text-slate-950 shadow-lg ring-2 ring-slate-900">
+                    <span className="btn-liquid-gold absolute -bottom-1 -right-1 flex h-9 w-9 items-center justify-center rounded-full ring-2 ring-[#070709]">
                       <Upload className="h-4 w-4" />
                     </span>
                   </button>
                   <button
                     type="button"
                     onClick={() => photoInputRef.current?.click()}
-                    className="text-xs font-medium text-amber-300 hover:text-amber-200 py-1"
+                    className="text-xs font-medium text-[#F3E5AB] hover:text-[#FBBF24] py-1 tracking-wide"
                   >
                     {regPreviewUrl ? 'Trocar foto' : 'Tirar selfie ou escolher da galeria'}
                   </button>
@@ -380,7 +421,7 @@ export function VoteView() {
                 <div>
                   <label
                     htmlFor="mobile-participant-name"
-                    className="block text-xs font-medium text-slate-300 mb-2"
+                    className="block text-xs font-medium uppercase tracking-[0.14em] text-[#F3E5AB]/85 mb-2"
                   >
                     Seu nome
                   </label>
@@ -391,12 +432,12 @@ export function VoteView() {
                     onChange={(e) => setRegName(e.target.value)}
                     placeholder="Ex: Primo Lucas"
                     autoComplete="name"
-                    className="w-full min-h-[48px] rounded-xl bg-slate-950 border border-slate-800 px-4 py-3 text-base text-slate-100 placeholder:text-slate-500 focus:border-amber-400 focus:outline-none"
+                    className="w-full min-h-[48px] rounded-xl bg-[#070709]/90 border border-[#D4AF37]/30 px-4 py-3 text-base text-slate-100 placeholder:text-slate-500 focus:border-[#FBBF24] focus:outline-none"
                   />
                 </div>
 
                 {regError && (
-                  <p className="text-sm text-rose-400 text-center" role="alert">
+                  <p className="text-sm text-rose-300 text-center" role="alert">
                     {regError}
                   </p>
                 )}
@@ -404,25 +445,25 @@ export function VoteView() {
                 <button
                   type="submit"
                   disabled={registering}
-                  className="w-full min-h-[50px] rounded-xl bg-amber-400 text-slate-950 text-base font-semibold hover:bg-amber-300 active:scale-[0.98] transition-all flex items-center justify-center gap-2 disabled:opacity-60"
+                  className="btn-liquid-gold shimmer-gold w-full min-h-[50px] rounded-xl text-base font-bold active:scale-[0.98] transition-all flex items-center justify-center gap-2 disabled:opacity-60"
                 >
                   <Check className="h-5 w-5" />
-                  <span>{registering ? 'Cadastrando...' : 'Cadastrar e Aguardar'}</span>
+                  <span>{registering ? 'Emitindo Credencial...' : 'Entrar na Plateia'}</span>
                 </button>
               </form>
             ) : (
-              /* Existing Participants Picker (if already registered earlier) */
+              /* Existing Participants Picker */
               <div className="mt-6 space-y-4">
-                <div className="grid grid-cols-2 gap-3.5">
+                <div className="grid grid-cols-2 gap-4">
                   {participants.map((p) => (
                     <button
                       key={p.id}
                       type="button"
                       onClick={() => handleSelectExistingVoter(p.id)}
-                      className="group min-h-[128px] rounded-2xl bg-slate-900 border border-slate-800 p-4 flex flex-col items-center justify-center gap-3 text-center hover:border-amber-400/60 active:scale-[0.98] transition-all"
+                      className="gala-card group min-h-[172px] rounded-3xl p-5 flex flex-col items-center justify-center gap-3.5 text-center hover:border-[#D4AF37] active:scale-[0.98] transition-all"
                     >
-                      <ParticipantAvatar name={p.name} avatarUrl={p.avatar_url} size="lg" />
-                      <span className="font-semibold text-sm text-slate-100 group-hover:text-amber-300 line-clamp-2">
+                      <ParticipantAvatar name={p.name} avatarUrl={p.avatar_url} size="xl" goldFrame />
+                      <span className="font-display font-bold text-base text-[#F3E5AB] line-clamp-2">
                         {p.name}
                       </span>
                     </button>
@@ -431,7 +472,7 @@ export function VoteView() {
                 <button
                   type="button"
                   onClick={() => setShowExistingPicker(false)}
-                  className="w-full min-h-[44px] rounded-xl bg-slate-900 border border-slate-800 text-xs font-medium text-slate-300 hover:text-amber-300"
+                  className="gala-card w-full min-h-[44px] rounded-xl text-xs font-medium text-slate-300 hover:text-[#F3E5AB]"
                 >
                   Voltar para novo cadastro
                 </button>
@@ -443,96 +484,118 @@ export function VoteView() {
                 <button
                   type="button"
                   onClick={() => setShowExistingPicker(true)}
-                  className="min-h-[44px] px-4 py-2 text-xs font-medium text-slate-400 hover:text-amber-300 transition-colors"
+                  className="min-h-[44px] px-4 py-2 text-xs font-medium tracking-wide text-slate-300 hover:text-[#F3E5AB] transition-colors"
                 >
-                  Já fiz meu cadastro — escolher meu nome ({participants.length})
+                  Já tenho credencial — escolher meu nome ({participants.length})
                 </button>
               </div>
             )}
           </div>
         ) : eventState.status === 'lobby' ? (
-          /* ================= LOBBY WAITING FOR NEXT CATEGORY ================= */
+          /* ================= ATO I (CELULAR): CREDENCIAL VIP NA PLATEIA ================= */
           <div className="mx-auto max-w-md pt-6 text-center">
-            <div className="rounded-3xl bg-slate-900 border border-slate-800 p-8 flex flex-col items-center">
-              <ParticipantAvatar
-                name={currentVoter.name}
-                avatarUrl={currentVoter.avatar_url}
-                size="xl"
-                goldFrame
-              />
-              <h1 className="mt-5 font-display text-2xl font-bold text-slate-50">
-                Olá, {currentVoter.name}!
+            <div className="gala-card-gold rounded-3xl p-8 flex flex-col items-center">
+              <span className="text-[11px] font-semibold uppercase tracking-[0.24em] text-[#D4AF37]">
+                Credencial VIP Confirmada
+              </span>
+
+              <div className="shimmer-gold mt-5 rounded-full p-1 bg-gradient-to-br from-[#F3E5AB] via-[#D4AF37] to-[#FBBF24] shadow-[0_0_32px_rgba(212,175,55,0.35)]">
+                <ParticipantAvatar
+                  name={currentVoter.name}
+                  avatarUrl={currentVoter.avatar_url}
+                  size="xl"
+                  className="ring-2 ring-[#070709]"
+                />
+              </div>
+
+              <h1 className="mt-5 font-display text-2xl sm:text-3xl font-bold text-liquid-gold">
+                {currentVoter.name}
               </h1>
-              <p className="mt-2 text-sm text-slate-300 leading-relaxed">
-                Você já está na premiação. Fique aguardando — assim que o apresentador iniciar a votação de uma nova categoria, ela aparecerá aqui automaticamente.
+
+              <p className="mt-3 text-sm sm:text-base text-slate-200 leading-relaxed tracking-wide">
+                Seu lugar na plateia está reservado. Aguarde o início da cerimônia.
               </p>
-              <div className="mt-6 inline-flex items-center gap-2 text-xs font-medium text-amber-400">
-                <Trophy className="h-4 w-4" />
-                <span>Aguardando nova categoria</span>
+
+              <div className="mt-6 pt-5 border-t border-[#D4AF37]/20 w-full flex items-center justify-center gap-2 text-xs font-medium tracking-[0.14em] uppercase text-[#D4AF37]">
+                <Sparkles className="h-4 w-4" />
+                <span>Melhores do Ano</span>
               </div>
             </div>
           </div>
         ) : (eventState.status === 'voting' || eventState.status === 'tie_breaker') &&
           activeCategory ? (
           hasAlreadyVoted ? (
-            /* ================= VOTE REGISTERED ================= */
+            /* ================= ATO II (CELULAR): SELO LACRADO DOURADO ================= */
             <div className="mx-auto max-w-md pt-6 text-center">
-              <div className="rounded-3xl bg-slate-900 border border-amber-400/35 p-8 flex flex-col items-center shadow-xl">
-                <div className="flex h-16 w-16 items-center justify-center rounded-full bg-emerald-500/15 text-emerald-400">
-                  <CheckCircle2 className="h-9 w-9" />
+              <div className="gala-card-gold rounded-3xl p-8 flex flex-col items-center">
+                <div className="shimmer-gold flex h-20 w-20 items-center justify-center rounded-full bg-gradient-to-br from-[#F3E5AB] via-[#D4AF37] to-[#B6891B] text-[#070709] shadow-[0_0_36px_rgba(212,175,55,0.42)] ring-4 ring-[#D4AF37]/30">
+                  <Lock className="h-8 w-8 stroke-[2.2]" />
                 </div>
-                <h1 className="mt-5 font-display text-2xl sm:text-3xl font-bold text-slate-50">
-                  Voto registrado!
-                </h1>
-                <p className="mt-2 text-base font-medium text-amber-300">
-                  Olhe para a TV
+
+                <p className="mt-5 text-[11px] font-semibold uppercase tracking-[0.22em] text-[#D4AF37]">
+                  Selo Oficial da Urna
                 </p>
+
+                <h1 className="mt-1.5 font-display text-2xl sm:text-3xl font-bold text-liquid-gold">
+                  Voto Secreto Registrado
+                </h1>
+
                 {votedCandidate && (
-                  <div className="mt-6 w-full rounded-2xl bg-slate-950 border border-slate-800 p-4 flex items-center gap-3.5 text-left">
+                  <div className="mt-6 w-full rounded-2xl bg-[#070709]/80 border border-[#D4AF37]/30 p-4 flex items-center gap-3.5 text-left">
                     <ParticipantAvatar
                       name={votedCandidate.name}
                       avatarUrl={votedCandidate.avatar_url}
                       size="md"
+                      goldFrame
                     />
                     <div className="min-w-0">
-                      <p className="text-xs text-slate-400">{activeCategory.title}</p>
-                      <p className="font-semibold text-sm text-slate-100 truncate">
-                        Seu voto: {votedCandidate.name}
+                      <p className="text-xs text-[#D4AF37] truncate">{activeCategory.title}</p>
+                      <p className="font-display font-bold text-sm text-[#F3E5AB] truncate">
+                        {votedCandidate.name}
                       </p>
                     </div>
                   </div>
                 )}
-                <p className="mt-5 text-xs text-slate-400">
-                  Aguarde o encerramento da rodada para ver o resultado na TV.
+
+                <p className="mt-5 text-xs tracking-wide text-slate-300">
+                  Olhe para a TV e aguarde a apuração dos votos.
                 </p>
               </div>
             </div>
           ) : (
-            /* ================= ACTIVE VOTING BALLOT ================= */
+            /* ================= ATO II / III (CELULAR): CÉDULA OFICIAL DE VOTAÇÃO ================= */
             <div>
               <div className="text-center max-w-xl mx-auto">
-                {eventState.status === 'tie_breaker' && (
-                  <div className="mb-2 inline-flex items-center gap-1.5 text-xs font-semibold text-amber-400">
-                    <Scale className="h-4 w-4" />
-                    <span>Rodada de Desempate</span>
-                  </div>
-                )}
-                <h1 className="font-display text-2xl sm:text-3xl font-bold text-slate-50 [text-wrap:balance]">
+                <div className="mb-2 inline-flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-[0.22em] text-[#D4AF37]">
+                  {eventState.status === 'tie_breaker' ? (
+                    <>
+                      <Scale className="h-3.5 w-3.5 text-[#FBBF24]" />
+                      <span>Cédula de Desempate</span>
+                    </>
+                  ) : (
+                    <>
+                      <Award className="h-3.5 w-3.5" />
+                      <span>Cédula Oficial de Votação</span>
+                    </>
+                  )}
+                </div>
+
+                <h1 className="font-display text-2xl sm:text-3xl font-bold text-liquid-gold [text-wrap:balance]">
                   {activeCategory.title}
                 </h1>
                 {activeCategory.description && (
-                  <p className="mt-1.5 text-sm text-slate-400">
+                  <p className="mt-1.5 text-sm text-slate-300 tracking-wide">
                     {activeCategory.description}
                   </p>
                 )}
-                <p className="mt-3 text-xs font-medium text-amber-300/90">
+                <p className="mt-3 text-xs font-medium tracking-wider text-[#F3E5AB]/85">
                   {eventState.status === 'tie_breaker'
                     ? 'Escolha entre os finalistas empatados:'
-                    : 'Toque em quem merece este prêmio:'}
+                    : 'Toque no retrato do seu indicado:'}
                 </p>
               </div>
 
-              <div className="mt-6 grid grid-cols-2 gap-3.5 sm:grid-cols-3">
+              <div className="mt-6 grid grid-cols-2 gap-4 sm:grid-cols-3">
                 {eligibleCandidates.map((candidate) => {
                   const isSelected = selectedCandidateId === candidate.id;
                   return (
@@ -541,26 +604,37 @@ export function VoteView() {
                       type="button"
                       onClick={() => setSelectedCandidateId(candidate.id)}
                       aria-pressed={isSelected}
-                      className={`relative min-h-[144px] rounded-2xl p-4 flex flex-col items-center justify-center gap-3 text-center transition-all active:scale-[0.98] ${
+                      className={`relative min-h-[192px] rounded-3xl p-5 flex flex-col items-center justify-center gap-3.5 text-center transition-all active:scale-[0.98] ${
                         isSelected
-                          ? 'bg-amber-400/15 border-2 border-amber-400 shadow-[0_0_24px_rgba(251,191,36,0.18)]'
-                          : 'bg-slate-900 border border-slate-800 hover:border-slate-700'
+                          ? 'gala-card-gold ring-2 ring-[#FBBF24] shadow-[0_0_34px_rgba(212,175,55,0.38)]'
+                          : 'gala-card hover:border-[#D4AF37]/60'
                       }`}
                     >
                       {isSelected && (
-                        <span className="absolute right-2.5 top-2.5 flex h-6 w-6 items-center justify-center rounded-full bg-amber-400 text-slate-950">
-                          <Check className="h-3.5 w-3.5 stroke-[3]" />
+                        <span className="btn-liquid-gold absolute top-2.5 right-2.5 px-2.5 py-0.5 rounded-md text-[10px] font-bold uppercase tracking-wider flex items-center gap-1">
+                          <Check className="h-3 w-3 stroke-[3]" />
+                          <span>Selecionado</span>
                         </span>
                       )}
-                      <ParticipantAvatar
-                        name={candidate.name}
-                        avatarUrl={candidate.avatar_url}
-                        size="lg"
-                        goldFrame={isSelected}
-                      />
+
+                      <div
+                        className={`rounded-full transition-all ${
+                          isSelected
+                            ? 'p-1 bg-gradient-to-br from-[#F3E5AB] via-[#D4AF37] to-[#FBBF24] shadow-[0_0_26px_rgba(251,191,36,0.45)]'
+                            : ''
+                        }`}
+                      >
+                        <ParticipantAvatar
+                          name={candidate.name}
+                          avatarUrl={candidate.avatar_url}
+                          size="xl"
+                          goldFrame={isSelected}
+                        />
+                      </div>
+
                       <span
-                        className={`font-semibold text-sm line-clamp-2 ${
-                          isSelected ? 'text-amber-200' : 'text-slate-100'
+                        className={`font-display font-bold text-base line-clamp-2 ${
+                          isSelected ? 'text-[#F3E5AB]' : 'text-slate-100'
                         }`}
                       >
                         {candidate.name}
@@ -571,25 +645,25 @@ export function VoteView() {
               </div>
 
               {submitError && (
-                <p className="mt-4 text-center text-sm text-rose-400" role="alert">
+                <p className="mt-4 text-center text-sm text-rose-300" role="alert">
                   {submitError}
                 </p>
               )}
             </div>
           )
         ) : eventState.status === 'revealing' ? (
-          /* ================= REVEALING SUSPENSE ================= */
+          /* ================= ATO III (CELULAR): SUSPENSE ================= */
           <div className="mx-auto max-w-md pt-10 text-center">
-            <div className="rounded-3xl bg-slate-900 border border-amber-400/35 p-8 flex flex-col items-center">
-              <div className="flex h-16 w-16 items-center justify-center rounded-full bg-amber-400/15 text-amber-400">
+            <div className="gala-card-gold rounded-3xl p-8 flex flex-col items-center">
+              <div className="flex h-16 w-16 items-center justify-center rounded-full bg-[#D4AF37]/15 text-[#F3E5AB] ring-1 ring-[#D4AF37]/40">
                 <Tv className="h-8 w-8" />
               </div>
-              <h1 className="mt-5 font-display text-2xl sm:text-3xl font-bold text-amber-300">
+              <h1 className="mt-5 font-display text-2xl sm:text-3xl font-bold text-liquid-gold">
                 Olhe para a TV!
               </h1>
-              <p className="mt-2 text-sm text-slate-300">
-                Contagem regressiva para revelar o vencedor de{' '}
-                <span className="font-semibold text-slate-100">
+              <p className="mt-2 text-sm text-slate-300 tracking-wide">
+                Contagem regressiva no telão para revelar o vencedor de{' '}
+                <span className="font-semibold text-[#F3E5AB]">
                   {activeCategory?.title}
                 </span>
                 .
@@ -597,32 +671,32 @@ export function VoteView() {
             </div>
           </div>
         ) : eventState.status === 'winner' && activeCategory ? (
-          /* ================= WINNER ON MOBILE ================= */
+          /* ================= ATO III (CELULAR): GRANDE CAMPEÃO ================= */
           <div className="mx-auto max-w-md pt-6 text-center">
-            <div className="rounded-3xl bg-slate-900 border border-amber-400/40 p-8 flex flex-col items-center shadow-2xl">
-              <div className="inline-flex items-center gap-1.5 text-xs font-semibold text-amber-400 mb-2">
+            <div className="gala-card-gold rounded-3xl p-8 flex flex-col items-center">
+              <div className="inline-flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-[0.22em] text-[#D4AF37] mb-2">
                 <Crown className="h-4 w-4" />
-                <span>Campeão Revelado</span>
+                <span>Campeão Consagrado</span>
               </div>
-              <h1 className="font-display text-2xl font-bold text-slate-100">
+              <h1 className="font-display text-2xl font-bold text-[#F3E5AB]">
                 {activeCategory.title}
               </h1>
 
               {winnerParticipant && (
                 <>
-                  <div className="mt-6">
+                  <div className="shimmer-gold mt-6 rounded-full p-1 bg-gradient-to-br from-[#F3E5AB] via-[#D4AF37] to-[#FBBF24] shadow-[0_0_32px_rgba(212,175,55,0.4)]">
                     <ParticipantAvatar
                       name={winnerParticipant.name}
                       avatarUrl={winnerParticipant.avatar_url}
                       size="xl"
-                      goldFrame
+                      className="ring-2 ring-[#070709]"
                     />
                   </div>
-                  <h2 className="mt-5 font-display text-3xl font-bold text-amber-300">
+                  <h2 className="mt-5 font-display text-3xl font-bold text-liquid-gold">
                     {winnerParticipant.name}
                   </h2>
                   {typeof activeCategory.winner_votes === 'number' && (
-                    <p className="mt-1.5 text-sm text-slate-400 tabular-nums">
+                    <p className="mt-1.5 text-sm text-slate-300 tabular-nums">
                       {activeCategory.winner_votes}{' '}
                       {activeCategory.winner_votes === 1 ? 'voto' : 'votos'}
                     </p>
@@ -630,8 +704,8 @@ export function VoteView() {
                 </>
               )}
 
-              <p className="mt-6 text-xs text-slate-400">
-                Aguarde o apresentador iniciar a próxima categoria.
+              <p className="mt-6 text-xs tracking-wide text-slate-400">
+                Aguarde a próxima categoria na cerimônia.
               </p>
             </div>
           </div>
@@ -643,19 +717,19 @@ export function VoteView() {
         (eventState?.status === 'voting' || eventState?.status === 'tie_breaker') &&
         !hasAlreadyVoted &&
         selectedCandidate && (
-          <div className="fixed bottom-0 left-0 right-0 z-30 bg-gradient-to-t from-slate-950 via-slate-950/95 to-transparent px-4 pb-4 pt-6">
+          <div className="fixed bottom-0 left-0 right-0 z-30 bg-gradient-to-t from-[#070709] via-[#070709]/95 to-transparent px-4 pb-4 pt-6">
             <div className="mx-auto max-w-lg">
               <button
                 type="button"
                 onClick={handleSubmitVote}
                 disabled={submitting}
-                className="w-full h-12 rounded-xl bg-amber-400 text-slate-950 font-semibold text-sm sm:text-base flex items-center justify-center gap-2 shadow-xl shadow-amber-500/20 hover:bg-amber-300 active:scale-[0.98] transition-all disabled:opacity-60"
+                className="btn-liquid-gold shimmer-gold w-full h-12 rounded-xl font-bold text-sm sm:text-base flex items-center justify-center gap-2 active:scale-[0.98] transition-all disabled:opacity-60"
               >
-                <Check className="h-5 w-5" />
+                <Lock className="h-4 w-4" />
                 <span>
                   {submitting
-                    ? 'Registrando voto...'
-                    : `Confirmar Voto em ${selectedCandidate.name}`}
+                    ? 'Depositando voto...'
+                    : `Depositar Voto na Urna (${selectedCandidate.name})`}
                 </span>
               </button>
             </div>

@@ -2,6 +2,7 @@ import { Check, Copy, Database, RefreshCw } from 'lucide-react';
 import { useState } from 'react';
 import schemaSql from '../../supabase/schema.sql?raw';
 import { isSupabaseConfigured } from '../lib/supabase';
+import { AnimatedPremiereBackdrop } from './AnimatedPremiereBackdrop';
 
 interface SupabaseSetupNoticeProps {
   schemaMissing?: boolean;
@@ -27,17 +28,18 @@ export function SupabaseSetupNotice({
   };
 
   return (
-    <div className="min-h-screen bg-slate-950 text-slate-100 px-4 py-10 sm:px-8">
-      <div className="mx-auto max-w-3xl">
-        <div className="flex items-center gap-3 text-amber-400 mb-3">
+    <div className="gala-backdrop relative min-h-screen text-slate-100 px-4 py-10 sm:px-8">
+      <AnimatedPremiereBackdrop />
+      <div className="relative z-10 mx-auto max-w-3xl">
+        <div className="flex items-center gap-3 text-[#D4AF37] mb-3">
           <Database className="h-6 w-6" />
           <span className="text-sm font-medium">Configuração do Banco de Dados</span>
         </div>
 
-        <h1 className="font-display text-3xl sm:text-4xl font-bold text-slate-100">
+        <h1 className="font-display text-3xl sm:text-4xl font-bold text-liquid-gold">
           Conecte o Supabase para iniciar a premiação
         </h1>
-        <p className="mt-2 text-sm sm:text-base text-slate-400 leading-relaxed">
+        <p className="mt-2 text-sm sm:text-base text-slate-300 leading-relaxed">
           {!isSupabaseConfigured
             ? 'As variáveis de ambiente do Supabase ainda não estão configuradas neste projeto.'
             : errorMessage || 'As tabelas necessárias ainda não foram criadas no seu projeto Supabase.'}

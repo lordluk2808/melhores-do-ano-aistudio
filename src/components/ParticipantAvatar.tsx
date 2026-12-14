@@ -1,10 +1,11 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { User } from 'lucide-react';
 
 interface ParticipantAvatarProps {
   name: string;
   avatarUrl: string | null;
   size?: 'sm' | 'md' | 'lg' | 'xl' | 'hero';
+  shape?: 'circle' | 'portrait';
   goldFrame?: boolean;
   className?: string;
 }
@@ -28,11 +29,43 @@ export function ParticipantAvatar({
   name,
   avatarUrl,
   size = 'md',
+  shape = 'circle',
   goldFrame = false,
   className = '',
 }: ParticipantAvatarProps) {
   const [imgFailed, setImgFailed] = useState(false);
+
+  useEffect(() => {
+    setImgFailed(false);
+  }, [avatarUrl]);
+
   const showImage = Boolean(avatarUrl) && !imgFailed;
+
+  if (shape === 'portrait') {
+    return (
+      <div
+        className={`relative aspect-[4/3] w-full overflow-hidden bg-gradient-to-br from-slate-800 via-slate-900 to-slate-950 flex items-center justify-center select-none ${className}`}
+      >
+        {showImage ? (
+          <img
+            src={avatarUrl!}
+            alt={`Foto de ${name}`}
+            referrerPolicy="no-referrer"
+            onError={() => setImgFailed(true)}
+            className="h-full w-full object-cover"
+          />
+        ) : (
+          <div className="flex h-28 w-28 items-center justify-center rounded-full bg-slate-900/90 ring-2 ring-amber-400/70 text-amber-300 font-display text-3xl font-semibold tracking-tight">
+            {name.trim() ? (
+              <span>{getInitials(name)}</span>
+            ) : (
+              <User className="h-12 w-12 text-slate-400" />
+            )}
+          </div>
+        )}
+      </div>
+    );
+  }
 
   const frameClass = goldFrame
     ? 'ring-2 ring-amber-400 shadow-[0_0_32px_rgba(251,191,36,0.28)]'

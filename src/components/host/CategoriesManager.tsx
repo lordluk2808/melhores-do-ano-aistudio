@@ -1,6 +1,7 @@
 import { Award, Check, Pencil, Play, Plus, RotateCcw, Sparkles, Trash2, X } from 'lucide-react';
 import { type FormEvent, useState } from 'react';
 import { DEFAULT_CATEGORIES } from '../../lib/defaultCategories';
+import { resetCompetitionToDefaults } from '../../lib/resetCompetition';
 import { supabase } from '../../lib/supabase';
 import type { Category, Participant } from '../../types';
 
@@ -29,6 +30,8 @@ export function CategoriesManager({
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
   const [confirmReset, setConfirmReset] = useState(false);
   const [resetting, setResetting] = useState(false);
+  const [confirmNewCompetition, setConfirmNewCompetition] = useState(false);
+  const [resettingCompetition, setResettingCompetition] = useState(false);
 
   const participantMap = new Map(participants.map((p) => [p.id, p]));
 
@@ -139,15 +142,32 @@ export function CategoriesManager({
     await onRefresh();
   };
 
+  const handleNewCompetition = async () => {
+    setResettingCompetition(true);
+    setError(null);
+    try {
+      await resetCompetitionToDefaults();
+      setConfirmNewCompetition(false);
+      await onRefresh();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Erro ao preparar nova competição.');
+    } finally {
+      setResettingCompetition(false);
+    }
+  };
+
   return (
     <div className="mx-auto max-w-6xl px-4 py-8 sm:px-6 lg:px-8">
-      <div className="flex flex-wrap items-end justify-between gap-4 border-b border-slate-800/80 pb-6">
+      <div className="flex flex-wrap items-end justify-between gap-4 border-b border-[#D4AF37]/20 pb-6">
         <div>
-          <h1 className="font-display text-3xl font-bold text-slate-100">
+          <p className="text-[11px] font-semibold uppercase tracking-[0.22em] text-[#D4AF37]">
+            Roteiro da Premiação
+          </p>
+          <h1 className="mt-1 font-display text-3xl font-bold text-liquid-gold">
             Categorias da Premiação
           </h1>
-          <p className="mt-1.5 text-sm text-slate-400">
-            Personalize os prêmios da noite, edite títulos ou crie novas categorias para a família.
+          <p className="mt-1.5 text-sm text-slate-300">
+            Personalize os troféus da noite, edite títulos ou crie novas categorias para a família.
           </p>
         </div>
 
@@ -186,11 +206,49 @@ export function CategoriesManager({
           ) : (
             <button
               type="button"
-              onClick={() => setConfirmReset(true)}
+              onClick={() => {
+                setConfirmReset(true);
+                setConfirmNewCompetition(false);
+              }}
               className="min-h-[44px] px-4 py-2 rounded-xl bg-slate-900 border border-slate-800 text-slate-300 text-xs font-medium hover:bg-slate-800 hover:text-slate-100 transition-colors flex items-center gap-2 whitespace-nowrap"
             >
               <RotateCcw className="h-3.5 w-3.5" />
-              <span>Reiniciar Cerimônia</span>
+              <span>Zerar Votos</span>
+            </button>
+          )}
+
+          {confirmNewCompetition ? (
+            <div className="flex flex-wrap items-center gap-2 rounded-xl bg-rose-950/60 border border-rose-500/40 px-3 py-1.5">
+              <span className="text-xs text-rose-200">
+                Apagar campeões, votos, participantes e manter só as 10 categorias padrão?
+              </span>
+              <button
+                type="button"
+                onClick={handleNewCompetition}
+                disabled={resettingCompetition}
+                className="min-h-[36px] px-3 rounded-lg bg-rose-500 text-white text-xs font-semibold hover:bg-rose-400 whitespace-nowrap"
+              >
+                {resettingCompetition ? 'Resetando...' : 'Confirmar Reset Total'}
+              </button>
+              <button
+                type="button"
+                onClick={() => setConfirmNewCompetition(false)}
+                className="min-h-[36px] px-2 text-xs text-slate-300 hover:text-white"
+              >
+                Cancelar
+              </button>
+            </div>
+          ) : (
+            <button
+              type="button"
+              onClick={() => {
+                setConfirmNewCompetition(true);
+                setConfirmReset(false);
+              }}
+              className="min-h-[44px] px-4 py-2 rounded-xl bg-rose-950/40 border border-rose-500/35 text-rose-200 text-xs font-semibold hover:bg-rose-950/70 transition-colors flex items-center gap-2 whitespace-nowrap"
+            >
+              <Trash2 className="h-3.5 w-3.5 text-rose-400" />
+              <span>Nova Competição</span>
             </button>
           )}
         </div>
@@ -199,11 +257,11 @@ export function CategoriesManager({
       {/* Formulário Nova Categoria */}
       <form
         onSubmit={handleAddCategory}
-        className="mt-8 rounded-2xl bg-slate-900 border border-slate-800 p-6"
+        className="gala-card mt-8 rounded-3xl p-6"
       >
         <div className="flex items-center gap-2.5 mb-5">
-          <Award className="h-5 w-5 text-amber-400" />
-          <h2 className="text-base font-semibold text-slate-100">Nova Categoria</h2>
+          <Award className="h-5 w-5 text-[#D4AF37]" />
+          <h2 className="text-base font-semibold text-[#F3E5AB]">Nova Categoria</h2>
         </div>
 
         <div className="grid grid-cols-1 gap-4 md:grid-cols-12 md:items-end">
@@ -239,7 +297,7 @@ export function CategoriesManager({
             <button
               type="submit"
               disabled={saving}
-              className="w-full min-h-[44px] px-4 py-2.5 rounded-xl bg-amber-400 text-slate-950 text-sm font-semibold hover:bg-amber-300 transition-colors flex items-center justify-center gap-2 whitespace-nowrap disabled:opacity-50"
+              className="btn-liquid-gold shimmer-gold w-full min-h-[44px] px-4 py-2.5 rounded-xl text-sm font-bold transition-all flex items-center justify-center gap-2 whitespace-nowrap disabled:opacity-50"
             >
               <Plus className="h-4 w-4" />
               <span>{saving ? 'Salvando...' : 'Criar'}</span>
@@ -264,7 +322,7 @@ export function CategoriesManager({
           return (
             <div
               key={cat.id}
-              className="rounded-2xl bg-slate-900 border border-slate-800 p-5 transition-colors hover:border-slate-700"
+              className="gala-card rounded-2xl p-5 transition-colors hover:border-[#D4AF37]/50"
             >
               {isEditing ? (
                 <div className="space-y-3">

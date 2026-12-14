@@ -1,24 +1,25 @@
 import confetti from 'canvas-confetti';
 import {
   ArrowRight,
+  Award,
   Crown,
   Play,
-  QrCode,
   RotateCcw,
-  Scale,
+  Sparkles,
   Trophy,
   Users,
   Volume2,
   VolumeX,
 } from 'lucide-react';
 import { motion } from 'motion/react';
+import { QRCodeSVG } from 'qrcode.react';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { playCountdownTick, playTieAlertSound, playWinnerFanfare } from '../../lib/sound';
+import { resetCompetitionToDefaults } from '../../lib/resetCompetition';
 import { supabase } from '../../lib/supabase';
 import type { Category, EventState, Participant, Vote } from '../../types';
 import { ParticipantAvatar } from '../ParticipantAvatar';
 
-const STAGE_BACKDROP_SRC = '/src/assets/images/gala_stage_backdrop_1797257014673.jpg';
 const TROPHY_STATUE_SRC = '/src/assets/images/golden_trophy_statue_1797257015598.jpg';
 
 interface CeremonyStageProps {
@@ -28,8 +29,90 @@ interface CeremonyStageProps {
   votes: Vote[];
   onStartCategory: (categoryId: string) => Promise<void>;
   onOpenParticipants: () => void;
-  onOpenQr: () => void;
   onRefresh: () => Promise<void>;
+}
+
+function GalaEmblem() {
+  return (
+    <svg
+      viewBox="0 0 64 64"
+      className="h-12 w-12 text-[#D4AF37]"
+      fill="none"
+      aria-hidden="true"
+    >
+      <circle cx="32" cy="32" r="29" stroke="url(#goldEmblemGrad)" strokeWidth="1.5" strokeOpacity="0.65" />
+      <path
+        d="M32 13L35.9 23.4L47 24.1L38.3 31.1L41.1 42L32 35.8L22.9 42L25.7 31.1L17 24.1L28.1 23.4L32 13Z"
+        stroke="url(#goldEmblemGrad)"
+        strokeWidth="1.8"
+        fill="rgba(212, 175, 55, 0.16)"
+      />
+      <path
+        d="M15 41C18.5 47.5 24.8 51.5 32 51.5C39.2 51.5 45.5 47.5 49 41"
+        stroke="url(#goldEmblemGrad)"
+        strokeWidth="1.5"
+        strokeLinecap="round"
+      />
+      <defs>
+        <linearGradient id="goldEmblemGrad" x1="10" y1="10" x2="54" y2="54" gradientUnits="userSpaceOnUse">
+          <stop stopColor="#F3E5AB" />
+          <stop offset="0.5" stopColor="#D4AF37" />
+          <stop offset="1" stopColor="#FBBF24" />
+        </linearGradient>
+      </defs>
+    </svg>
+  );
+}
+
+function CircularVoteGauge({ received, total }: { received: number; total: number }) {
+  const radius = 78;
+  const circumference = 2 * Math.PI * radius;
+  const ratio = total > 0 ? Math.min(1, received / total) : 0;
+  const dashOffset = circumference * (1 - ratio);
+
+  return (
+    <div className="relative mx-auto flex h-48 w-48 items-center justify-center">
+      <svg className="h-full w-full -rotate-90 drop-shadow-[0_0_24px_rgba(212,175,55,0.28)]" viewBox="0 0 180 180">
+        <defs>
+          <linearGradient id="voteRingGrad" x1="0%" y1="0%" x2="100%" y2="100%">
+            <stop offset="0%" stopColor="#F3E5AB" />
+            <stop offset="50%" stopColor="#D4AF37" />
+            <stop offset="100%" stopColor="#FBBF24" />
+          </linearGradient>
+        </defs>
+        <circle
+          cx="90"
+          cy="90"
+          r={radius}
+          fill="none"
+          stroke="rgba(212, 175, 55, 0.16)"
+          strokeWidth="10"
+        />
+        <circle
+          cx="90"
+          cy="90"
+          r={radius}
+          fill="none"
+          stroke="url(#voteRingGrad)"
+          strokeWidth="10"
+          strokeLinecap="round"
+          strokeDasharray={circumference}
+          strokeDashoffset={dashOffset}
+          style={{ transition: 'stroke-dashoffset 450ms cubic-bezier(0.16, 1, 0.3, 1)' }}
+        />
+      </svg>
+
+      <div className="absolute inset-0 flex flex-col items-center justify-center text-center">
+        <div className="font-mono-tabular text-4xl font-bold text-liquid-gold">
+          {received}
+          <span className="text-xl font-normal text-slate-400">/{total}</span>
+        </div>
+        <span className="mt-1 text-[11px] font-medium uppercase tracking-[0.18em] text-[#F3E5AB]/80">
+          {received === 1 ? 'voto na urna' : 'votos na urna'}
+        </span>
+      </div>
+    </div>
+  );
 }
 
 export function CeremonyStage({
@@ -39,7 +122,6 @@ export function CeremonyStage({
   votes,
   onStartCategory,
   onOpenParticipants,
-  onOpenQr,
   onRefresh,
 }: CeremonyStageProps) {
   const [selectedLobbyCategoryId, setSelectedLobbyCategoryId] = useState<string>('');
@@ -47,12 +129,16 @@ export function CeremonyStage({
   const [countdown, setCountdown] = useState<number>(3);
   const [tieRoundActive, setTieRoundActive] = useState<boolean>(false);
   const [stageNotice, setStageNotice] = useState<string | null>(null);
-  const [backdropFailed, setBackdropFailed] = useState(false);
   const [trophyFailed, setTrophyFailed] = useState(false);
+  const [confirmNewCompetition, setConfirmNewCompetition] = useState(false);
+  const [resettingCompetition, setResettingCompetition] = useState(false);
 
   const pendingWinnerRef = useRef<{ winnerId: string; voteCount: number } | null>(null);
   const lastCelebratedKeyRef = useRef<string>('');
   const lastTieAlertKeyRef = useRef<string>('');
+
+  const voteUrl =
+    typeof window !== 'undefined' ? `${window.location.origin}/votar` : '/votar';
 
   const participantMap = useMemo(
     () => new Map(participants.map((p) => [p.id, p])),
@@ -101,7 +187,6 @@ export function CeremonyStage({
       .filter((p): p is Participant => Boolean(p));
   }, [eventState.tied_candidates, participantMap]);
 
-  // Reset tieRoundActive when status leaves tie_breaker or round changes
   useEffect(() => {
     if (eventState.status !== 'tie_breaker') {
       setTieRoundActive(false);
@@ -137,7 +222,6 @@ export function CeremonyStage({
 
       let winnerData = pendingWinnerRef.current;
       if (!winnerData) {
-        // Recompute from currentRoundVotes in case Host reloaded mid-reveal
         const tally = new Map<string, number>();
         currentRoundVotes.forEach((v) => {
           tally.set(v.candidate_id, (tally.get(v.candidate_id) || 0) + 1);
@@ -177,7 +261,7 @@ export function CeremonyStage({
     };
   }, [eventState.status, activeCategory, currentRoundVotes, muted, onRefresh]);
 
-  // Fire golden confetti and fanfare when entering 'winner'
+  // Intense metallic gold, silver & champagne confetti + fanfare on 'winner'
   useEffect(() => {
     if (eventState.status !== 'winner' || !activeCategory) return;
     const key = `${activeCategory.id}-${activeCategory.winner_id}-${eventState.round}`;
@@ -186,32 +270,44 @@ export function CeremonyStage({
 
     playWinnerFanfare(muted);
 
-    const colors = ['#fbbf24', '#f59e0b', '#fde68a', '#ffffff', '#d97706'];
+    const metallicColors = ['#F3E5AB', '#D4AF37', '#FBBF24', '#E2E8F0', '#FFFFFF'];
     confetti({
-      particleCount: 110,
-      spread: 80,
-      origin: { y: 0.58 },
-      colors,
+      particleCount: 130,
+      spread: 88,
+      origin: { y: 0.56 },
+      colors: metallicColors,
     });
 
-    const burstTimer = setTimeout(() => {
+    const burstTimer1 = setTimeout(() => {
       confetti({
-        particleCount: 65,
+        particleCount: 75,
         angle: 60,
-        spread: 58,
-        origin: { x: 0.12, y: 0.65 },
-        colors,
+        spread: 62,
+        origin: { x: 0.1, y: 0.65 },
+        colors: metallicColors,
       });
       confetti({
-        particleCount: 65,
+        particleCount: 75,
         angle: 120,
-        spread: 58,
-        origin: { x: 0.88, y: 0.65 },
-        colors,
+        spread: 62,
+        origin: { x: 0.9, y: 0.65 },
+        colors: metallicColors,
       });
-    }, 320);
+    }, 280);
 
-    return () => clearTimeout(burstTimer);
+    const burstTimer2 = setTimeout(() => {
+      confetti({
+        particleCount: 60,
+        spread: 100,
+        origin: { y: 0.35 },
+        colors: metallicColors,
+      });
+    }, 760);
+
+    return () => {
+      clearTimeout(burstTimer1);
+      clearTimeout(burstTimer2);
+    };
   }, [eventState.status, activeCategory, eventState.round, muted]);
 
   const handleCloseVotingAndReveal = async () => {
@@ -231,7 +327,7 @@ export function CeremonyStage({
 
     const roundVotes = (freshVotes as Vote[]) || [];
     if (roundVotes.length === 0) {
-      setStageNotice('Nenhum voto foi registrado nesta rodada ainda. Aguarde pelo menos 1 voto.');
+      setStageNotice('Nenhum voto entrou na urna ainda. Aguarde pelo menos 1 voto.');
       return;
     }
 
@@ -256,7 +352,6 @@ export function CeremonyStage({
       .map(([candidateId]) => candidateId);
 
     if (topCandidateIds.length > 1) {
-      // Scenario 1: Tie at 1st place -> transition to tie_breaker with new round
       await supabase
         .from('event_state')
         .update({
@@ -271,7 +366,6 @@ export function CeremonyStage({
       return;
     }
 
-    // Scenario 2: Single top-1 winner -> 3-second countdown reveal
     const winnerId = topCandidateIds[0];
     pendingWinnerRef.current = { winnerId, voteCount: maxVotes };
 
@@ -320,30 +414,17 @@ export function CeremonyStage({
   const allCompleted = categories.length > 0 && wonCount === categories.length;
 
   return (
-    <div className="relative min-h-[calc(100vh-73px)] overflow-hidden bg-slate-950">
-      {/* Stage atmospheric backdrop */}
-      {!backdropFailed && (
-        <div className="pointer-events-none absolute inset-0 overflow-hidden">
-          <img
-            src={STAGE_BACKDROP_SRC}
-            alt="Palco da premiação Melhores do Ano da Família"
-            referrerPolicy="no-referrer"
-            onError={() => setBackdropFailed(true)}
-            className="h-full w-full object-cover opacity-30 scale-105"
-          />
-          <div className="absolute inset-0 bg-gradient-to-b from-slate-950/75 via-slate-950/80 to-slate-950" />
-        </div>
-      )}
+    <div className="relative min-h-[calc(100vh-73px)] overflow-hidden">
 
-      {/* Stage subtle sound control */}
+      {/* Stage Subtle Top Controls */}
       <div className="relative z-10 mx-auto max-w-6xl px-4 pt-5 sm:px-6 lg:px-8 flex items-center justify-between gap-4">
-        <div className="flex items-center gap-3 text-xs text-slate-400 tabular-nums">
+        <div className="flex items-center gap-3 text-xs tracking-wider text-slate-300 tabular-nums">
           <span>
-            {participants.length} {participants.length === 1 ? 'participante' : 'participantes'}
+            {participants.length} {participants.length === 1 ? 'convidado' : 'convidados'}
           </span>
-          <span aria-hidden="true">·</span>
+          <span aria-hidden="true" className="text-[#D4AF37]">·</span>
           <span>
-            {wonCount} de {categories.length} categorias reveladas
+            {wonCount} de {categories.length} estatuetas entregues
           </span>
         </div>
 
@@ -351,136 +432,233 @@ export function CeremonyStage({
           type="button"
           onClick={() => setMuted((m) => !m)}
           aria-label={muted ? 'Ativar som da cerimônia' : 'Silenciar som da cerimônia'}
-          className="min-h-[40px] px-3 py-1.5 rounded-xl bg-slate-900/80 border border-slate-800 text-xs text-slate-300 hover:text-amber-300 transition-colors flex items-center gap-2 whitespace-nowrap"
+          className="gala-card min-h-[40px] px-3.5 py-1.5 rounded-xl text-xs text-[#F3E5AB] hover:border-[#D4AF37]/60 transition-colors flex items-center gap-2 whitespace-nowrap"
         >
-          {muted ? <VolumeX className="h-4 w-4" /> : <Volume2 className="h-4 w-4 text-amber-400" />}
-          <span className="hidden sm:inline">{muted ? 'Som desligado' : 'Efeitos sonoros ativos'}</span>
+          {muted ? (
+            <VolumeX className="h-4 w-4 text-slate-400" />
+          ) : (
+            <Volume2 className="h-4 w-4 text-[#D4AF37]" />
+          )}
+          <span className="hidden sm:inline">{muted ? 'Som desligado' : 'Áudio da Cerimônia'}</span>
         </button>
       </div>
 
-      <div className="relative z-10 mx-auto max-w-5xl px-4 py-8 sm:px-6 lg:px-8">
-        {/* ================= LOBBY STATE ================= */}
+      <div className="relative z-10 mx-auto max-w-6xl px-4 py-8 sm:px-6 lg:px-8">
+        {/* ================= ATO I: O TAPETE VERMELHO (LOBBY & QR CODE) ================= */}
         {eventState.status === 'lobby' && (
-          <div className="py-4">
+          <motion.div
+            initial={{ opacity: 0, y: 12 }}
+            animate={{ opacity: 1, y: 0 }}
+            transition={{ duration: 0.35 }}
+            className="space-y-12"
+          >
             <div className="grid grid-cols-1 gap-8 lg:grid-cols-12 lg:items-center">
               <div className="lg:col-span-7 space-y-5">
-                <p className="text-sm font-medium text-amber-400">
-                  Edição Especial em Família
-                </p>
-                <h1 className="font-display text-4xl sm:text-5xl lg:text-6xl font-bold tracking-tight text-slate-50 leading-[1.08] [text-wrap:balance]">
-                  Melhores do Ano da Família
+                <div className="flex items-center gap-3.5">
+                  <GalaEmblem />
+                  <div>
+                    <p className="text-xs font-semibold uppercase tracking-[0.22em] text-[#D4AF37]">
+                      Ato I · O Tapete Vermelho
+                    </p>
+                    <p className="text-xs tracking-[0.14em] text-[#F3E5AB]/75">
+                      Edição Exclusiva em Família
+                    </p>
+                  </div>
+                </div>
+
+                <h1 className="font-display text-4xl sm:text-5xl lg:text-6xl font-bold tracking-wide text-liquid-gold leading-[1.08] [text-wrap:balance]">
+                  Melhores do Ano
                 </h1>
-                <p className="text-base sm:text-lg text-slate-300 max-w-xl leading-relaxed">
-                  Deixe esta tela na TV da sala. Peça para todos escanearem o QR Code no celular e inicie a primeira categoria quando a família estiver pronta.
+
+                <p className="text-base sm:text-lg text-slate-300 max-w-xl leading-relaxed tracking-wide">
+                  Bem-vindos à grande noite da família. Peça para todos escanearem o Convite VIP ao lado pelo celular e inicie a primeira categoria quando a plateia estiver pronta.
                 </p>
 
                 {participants.length < 2 ? (
-                  <div className="rounded-2xl bg-slate-900/90 border border-amber-400/30 p-5">
-                    <p className="text-sm text-amber-200 font-medium">
-                      Cadastre pelo menos 2 participantes para liberar a votação.
+                  <div className="gala-card-gold rounded-3xl p-6 space-y-4">
+                    <p className="text-sm text-[#F3E5AB] font-medium">
+                      Aguardando pelo menos 2 familiares no tapete vermelho para abrir as urnas.
                     </p>
-                    <div className="mt-4 flex flex-wrap gap-3">
+                    <div className="flex flex-wrap gap-3">
                       <button
                         type="button"
                         onClick={onOpenParticipants}
-                        className="min-h-[44px] px-5 py-2.5 rounded-xl bg-amber-400 text-slate-950 text-sm font-semibold hover:bg-amber-300 transition-colors inline-flex items-center gap-2 whitespace-nowrap"
+                        className="btn-liquid-gold shimmer-gold min-h-[46px] px-5 py-2.5 rounded-xl text-sm font-bold transition-all inline-flex items-center gap-2 whitespace-nowrap"
                       >
                         <Users className="h-4 w-4" />
-                        <span>Cadastrar Participantes</span>
-                      </button>
-                      <button
-                        type="button"
-                        onClick={onOpenQr}
-                        className="min-h-[44px] px-5 py-2.5 rounded-xl bg-slate-800 text-slate-100 text-sm font-medium hover:bg-slate-700 transition-colors inline-flex items-center gap-2 whitespace-nowrap"
-                      >
-                        <QrCode className="h-4 w-4 text-amber-400" />
-                        <span>Mostrar QR Code</span>
+                        <span>Gerenciar Participantes</span>
                       </button>
                     </div>
                   </div>
                 ) : categories.length === 0 ? (
-                  <div className="rounded-2xl bg-slate-900/90 border border-slate-800 p-5 text-sm text-slate-300">
+                  <div className="gala-card rounded-2xl p-5 text-sm text-slate-300">
                     Nenhuma categoria encontrada. Crie ou restaure as categorias na aba Categorias.
                   </div>
                 ) : (
-                  <div className="rounded-2xl bg-slate-900/90 border border-slate-800 p-5 sm:p-6 space-y-4">
+                  <div className="gala-card-gold rounded-3xl p-6 space-y-4">
                     <div>
                       <label
                         htmlFor="lobby-category-select"
-                        className="block text-xs font-medium text-slate-400 mb-2"
+                        className="block text-xs font-medium uppercase tracking-[0.14em] text-[#F3E5AB]/80 mb-2.5"
                       >
                         {allCompleted
-                          ? 'Todas as categorias já tiveram vencedor — escolha uma para repetir:'
-                          : 'Próxima categoria a apresentar:'}
+                          ? 'Cerimônia concluída — escolha uma categoria para repetir:'
+                          : 'Próxima categoria em cartaz:'}
                       </label>
                       <select
                         id="lobby-category-select"
                         value={selectedLobbyCategoryId}
                         onChange={(e) => setSelectedLobbyCategoryId(e.target.value)}
-                        className="w-full min-h-[48px] rounded-xl bg-slate-950 border border-slate-700 px-4 py-2.5 text-sm font-medium text-slate-100 focus:border-amber-400 focus:outline-none"
+                        className="w-full min-h-[48px] rounded-xl bg-[#070709]/90 border border-[#D4AF37]/35 px-4 py-2.5 text-sm font-medium text-[#F3E5AB] focus:border-[#FBBF24] focus:outline-none"
                       >
                         {categories.map((cat, idx) => (
                           <option key={cat.id} value={cat.id}>
                             {String(idx + 1).padStart(2, '0')}. {cat.title}
-                            {cat.winner_id ? ' (Concluída)' : ''}
+                            {cat.winner_id ? ' (Premiada)' : ''}
                           </option>
                         ))}
                       </select>
                     </div>
 
-                    <div className="flex flex-wrap items-center gap-3">
+                    <div className="flex flex-wrap items-center gap-3 pt-1">
                       <button
                         type="button"
                         onClick={() =>
                           selectedLobbyCategoryId && onStartCategory(selectedLobbyCategoryId)
                         }
-                        className="min-h-[48px] px-6 py-3 rounded-xl bg-amber-400 text-slate-950 text-base font-semibold hover:bg-amber-300 active:scale-[0.98] transition-all inline-flex items-center gap-2.5 shadow-lg shadow-amber-500/15 whitespace-nowrap"
+                        className="btn-liquid-gold shimmer-gold min-h-[50px] px-7 py-3 rounded-xl text-base font-bold active:scale-[0.98] transition-all inline-flex items-center gap-2.5 whitespace-nowrap"
                       >
                         <Play className="h-5 w-5 fill-current" />
-                        <span>Abrir Votação</span>
-                      </button>
-
-                      <button
-                        type="button"
-                        onClick={onOpenQr}
-                        className="min-h-[48px] px-5 py-3 rounded-xl bg-slate-800 text-slate-100 text-sm font-medium hover:bg-slate-700 transition-colors inline-flex items-center gap-2 whitespace-nowrap"
-                      >
-                        <QrCode className="h-4 w-4 text-amber-400" />
-                        <span>QR Code dos Celulares</span>
+                        <span>Iniciar Categoria</span>
                       </button>
                     </div>
                   </div>
                 )}
               </div>
 
-              {/* Golden Trophy Showcase */}
+              {/* Convite VIP com QR Code Dourado */}
               <div className="lg:col-span-5 flex justify-center">
-                <div className="relative w-64 h-64 sm:w-80 sm:h-80 rounded-3xl overflow-hidden border border-amber-400/25 bg-slate-900 shadow-2xl">
-                  {!trophyFailed ? (
-                    <img
-                      src={TROPHY_STATUE_SRC}
-                      alt="Troféu dourado Melhores do Ano da Família"
-                      referrerPolicy="no-referrer"
-                      onError={() => setTrophyFailed(true)}
-                      className="h-full w-full object-cover"
+                <div className="gala-card-gold w-full max-w-sm rounded-3xl p-6 sm:p-7 text-center flex flex-col items-center">
+                  <span className="text-[11px] font-semibold uppercase tracking-[0.24em] text-[#D4AF37]">
+                    Convite VIP
+                  </span>
+                  <h2 className="mt-1 font-display text-xl font-bold text-[#F3E5AB]">
+                    Credencial do Celular
+                  </h2>
+                  <p className="mt-1 text-xs text-slate-300 tracking-wide">
+                    Escaneie para entrar no tapete vermelho
+                  </p>
+
+                  <div className="mt-5 rounded-2xl bg-[#F3E5AB] p-4 shadow-[0_0_32px_rgba(212,175,55,0.28)] ring-2 ring-[#D4AF37]">
+                    <QRCodeSVG
+                      value={voteUrl}
+                      size={184}
+                      level="M"
+                      bgColor="#F3E5AB"
+                      fgColor="#070709"
                     />
-                  ) : (
-                    <div className="h-full w-full flex flex-col items-center justify-center bg-gradient-to-br from-slate-900 to-slate-950 text-amber-400">
-                      <Trophy className="h-20 w-20" />
-                    </div>
-                  )}
-                  <div className="pointer-events-none absolute inset-0 bg-gradient-to-t from-slate-950/70 via-transparent to-transparent" />
+                  </div>
+
+                  <p className="mt-4 text-[11px] font-mono-tabular text-[#F3E5AB]/70 truncate max-w-full">
+                    {voteUrl}
+                  </p>
                 </div>
               </div>
             </div>
 
-            {/* Hall of Winners if any category already finished */}
+            {/* Desfile no Tapete Vermelho (Retratos dos Familiares) */}
+            {participants.length > 0 && (
+              <div className="border-t border-[#D4AF37]/20 pt-9">
+                <div className="flex items-end justify-between gap-4 mb-6">
+                  <div>
+                    <p className="text-[11px] font-semibold uppercase tracking-[0.22em] text-[#D4AF37]">
+                      Estrelas da Noite
+                    </p>
+                    <h2 className="mt-1 font-display text-2xl sm:text-3xl font-bold text-liquid-gold">
+                      Desfile no Tapete Vermelho
+                    </h2>
+                  </div>
+                  <span className="text-xs tracking-wider text-slate-400 tabular-nums">
+                    {participants.length} {participants.length === 1 ? 'presença confirmada' : 'presenças confirmadas'}
+                  </span>
+                </div>
+
+                <div className="grid grid-cols-2 gap-5 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5">
+                  {participants.map((p) => (
+                    <div
+                      key={p.id}
+                      className="gala-card overflow-hidden rounded-2xl flex flex-col transition-transform duration-300 hover:-translate-y-1"
+                    >
+                      <div className="relative">
+                        <ParticipantAvatar name={p.name} avatarUrl={p.avatar_url} shape="portrait" />
+                        <div className="pointer-events-none absolute inset-x-0 bottom-0 h-12 bg-gradient-to-t from-[#121218] to-transparent" />
+                      </div>
+                      <div className="px-3.5 py-3 text-center">
+                        <p className="font-display text-sm font-bold text-[#F3E5AB] truncate">
+                          {p.name}
+                        </p>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            )}
+
+            {/* Hall dos Premiados da Noite */}
             {wonCount > 0 && (
-              <div className="mt-14 border-t border-slate-800/80 pt-8">
-                <h2 className="font-display text-2xl font-bold text-slate-100">
-                  Premiados da Noite
-                </h2>
-                <div className="mt-5 grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
+              <div className="border-t border-[#D4AF37]/20 pt-9">
+                <div className="flex flex-wrap items-end justify-between gap-4">
+                  <div>
+                    <p className="text-[11px] font-semibold uppercase tracking-[0.22em] text-[#D4AF37]">
+                      Galeria da Academia
+                    </p>
+                    <h2 className="mt-1 font-display text-2xl sm:text-3xl font-bold text-liquid-gold">
+                      Campeões Consagrados
+                    </h2>
+                  </div>
+
+                  {confirmNewCompetition ? (
+                    <div className="flex flex-wrap items-center gap-2 rounded-xl bg-rose-950/60 border border-rose-500/40 px-3.5 py-2">
+                      <span className="text-xs text-rose-200">
+                        Resetar campeões, votos, participantes e manter só as 10 categorias padrão?
+                      </span>
+                      <button
+                        type="button"
+                        disabled={resettingCompetition}
+                        onClick={async () => {
+                          setResettingCompetition(true);
+                          try {
+                            await resetCompetitionToDefaults();
+                            setConfirmNewCompetition(false);
+                            await onRefresh();
+                          } finally {
+                            setResettingCompetition(false);
+                          }
+                        }}
+                        className="min-h-[36px] px-3 rounded-lg bg-rose-500 text-white text-xs font-semibold hover:bg-rose-400 whitespace-nowrap"
+                      >
+                        {resettingCompetition ? 'Resetando...' : 'Confirmar Nova Competição'}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setConfirmNewCompetition(false)}
+                        className="min-h-[36px] px-2 text-xs text-slate-300 hover:text-white"
+                      >
+                        Cancelar
+                      </button>
+                    </div>
+                  ) : (
+                    <button
+                      type="button"
+                      onClick={() => setConfirmNewCompetition(true)}
+                      className="gala-card min-h-[42px] px-4 py-2 rounded-xl text-xs font-semibold text-[#F3E5AB] hover:border-rose-400/60 transition-colors inline-flex items-center gap-2 whitespace-nowrap"
+                    >
+                      <RotateCcw className="h-3.5 w-3.5 text-[#D4AF37]" />
+                      <span>Nova Competição (Resetar Tudo)</span>
+                    </button>
+                  )}
+                </div>
+                <div className="mt-6 grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
                   {categories
                     .filter((c) => Boolean(c.winner_id))
                     .map((cat) => {
@@ -489,19 +667,19 @@ export function CeremonyStage({
                       return (
                         <div
                           key={cat.id}
-                          className="rounded-2xl bg-slate-900/90 border border-slate-800 p-4 flex items-center gap-3.5"
+                          className="gala-card-gold rounded-2xl p-4 flex items-center gap-4"
                         >
                           <ParticipantAvatar
                             name={champ.name}
                             avatarUrl={champ.avatar_url}
-                            size="md"
+                            size="lg"
                             goldFrame
                           />
                           <div className="min-w-0">
-                            <p className="text-xs text-amber-400 font-medium truncate">
+                            <p className="text-xs tracking-wide text-[#D4AF37] font-medium truncate">
                               {cat.title}
                             </p>
-                            <p className="font-display text-lg font-bold text-slate-100 truncate">
+                            <p className="mt-0.5 font-display text-lg font-bold text-[#F3E5AB] truncate">
                               {champ.name}
                             </p>
                             {typeof cat.winner_votes === 'number' && (
@@ -516,64 +694,53 @@ export function CeremonyStage({
                 </div>
               </div>
             )}
-          </div>
+          </motion.div>
         )}
 
-        {/* ================= VOTING STATE ================= */}
+        {/* ================= ATO II: A VOTAÇÃO (TENSÃO & ELEGÂNCIA) ================= */}
         {eventState.status === 'voting' && activeCategory && (
-          <div className="mx-auto max-w-3xl text-center py-6 sm:py-10">
-            <p className="text-sm font-medium text-amber-400">Votação Aberta nos Celulares</p>
-            <h1 className="mt-3 font-display text-4xl sm:text-5xl lg:text-6xl font-bold text-slate-50 leading-tight [text-wrap:balance]">
+          <motion.div
+            key={activeCategory.id}
+            initial={{ opacity: 0, y: 24, scale: 0.98 }}
+            animate={{ opacity: 1, y: 0, scale: 1 }}
+            transition={{ duration: 0.45, ease: [0.16, 1, 0.3, 1] }}
+            className="mx-auto max-w-3xl text-center py-6 sm:py-10"
+          >
+            <p className="text-xs font-semibold uppercase tracking-[0.26em] text-[#D4AF37]">
+              Ato II · Urnas Abertas
+            </p>
+            <h1 className="mt-3 font-display text-4xl sm:text-5xl lg:text-6xl font-bold text-liquid-gold leading-tight [text-wrap:balance]">
               {activeCategory.title}
             </h1>
             {activeCategory.description && (
-              <p className="mt-3 text-lg sm:text-xl text-slate-300 max-w-2xl mx-auto">
+              <p className="mt-3 text-base sm:text-lg tracking-[0.06em] text-slate-300 max-w-2xl mx-auto">
                 {activeCategory.description}
               </p>
             )}
 
-            {/* Live Vote Counter without revealing candidates */}
-            <div className="mt-10 rounded-3xl bg-slate-900/90 border border-slate-800 p-7 sm:p-10 shadow-2xl">
-              <div className="text-5xl sm:text-6xl font-bold font-mono-tabular text-amber-400">
-                {currentRoundVotes.length}{' '}
-                <span className="text-2xl sm:text-3xl font-normal text-slate-400">
-                  de {participants.length}
-                </span>
-              </div>
-              <p className="mt-2 text-base font-medium text-slate-200">
-                {currentRoundVotes.length === 1 ? 'voto recebido' : 'votos recebidos'}
-              </p>
-
-              <div className="mt-6 h-3 w-full overflow-hidden rounded-full bg-slate-950 border border-slate-800">
-                <div
-                  className="h-full rounded-full bg-gradient-to-r from-amber-500 to-yellow-300 transition-all duration-300"
-                  style={{
-                    width: `${
-                      participants.length > 0
-                        ? Math.min(100, Math.round((currentRoundVotes.length / participants.length) * 100))
-                        : 0
-                    }%`,
-                  }}
-                />
-              </div>
+            <div className="gala-card-gold mt-10 rounded-3xl p-7 sm:p-10 space-y-6">
+              <CircularVoteGauge
+                received={currentRoundVotes.length}
+                total={participants.length}
+              />
 
               {votersWhoVotedNames.length > 0 && (
-                <p className="mt-4 text-xs text-slate-400 leading-relaxed">
-                  Já votaram: {votersWhoVotedNames.join(' · ')}
+                <p className="text-xs tracking-wide text-slate-300 leading-relaxed max-w-xl mx-auto">
+                  Votos depositados: {votersWhoVotedNames.join(' · ')}
                 </p>
               )}
 
               {stageNotice && (
-                <p className="mt-4 text-sm text-rose-400" role="alert">
+                <p className="text-sm text-rose-300" role="alert">
                   {stageNotice}
                 </p>
               )}
 
-              <div className="mt-8 flex flex-wrap items-center justify-center gap-3">
+              <div className="pt-2 flex flex-wrap items-center justify-center gap-3.5">
                 <button
                   type="button"
                   onClick={handleCloseVotingAndReveal}
-                  className="min-h-[52px] px-7 py-3.5 rounded-xl bg-amber-400 text-slate-950 text-base font-semibold hover:bg-amber-300 active:scale-[0.98] transition-all inline-flex items-center gap-2.5 shadow-lg shadow-amber-500/20 whitespace-nowrap"
+                  className="btn-liquid-gold shimmer-gold min-h-[52px] px-7 py-3.5 rounded-xl text-base font-bold active:scale-[0.98] transition-all inline-flex items-center gap-2.5 whitespace-nowrap"
                 >
                   <Trophy className="h-5 w-5" />
                   <span>Encerrar Votação e Revelar</span>
@@ -582,100 +749,107 @@ export function CeremonyStage({
                 <button
                   type="button"
                   onClick={handleReturnToLobby}
-                  className="min-h-[52px] px-5 py-3.5 rounded-xl bg-slate-800 text-slate-200 text-sm font-medium hover:bg-slate-700 transition-colors whitespace-nowrap"
+                  className="gala-card min-h-[52px] px-5 py-3.5 rounded-xl text-sm font-medium text-slate-300 hover:text-[#F3E5AB] transition-colors whitespace-nowrap"
                 >
-                  Voltar ao Lobby
+                  Voltar ao Tapete Vermelho
                 </button>
               </div>
             </div>
-          </div>
+          </motion.div>
         )}
 
-        {/* ================= TIE-BREAKER STATE ================= */}
+        {/* ================= ATO III (A): EMPATE TÉCNICO NA ACADEMIA ================= */}
         {eventState.status === 'tie_breaker' && activeCategory && (
-          <div className="mx-auto max-w-4xl text-center py-4 sm:py-8">
-            <motion.div
-              initial={{ scale: 0.92, opacity: 0 }}
-              animate={{ scale: 1, opacity: 1 }}
-              transition={{ duration: 0.25 }}
-              className="inline-flex items-center gap-2.5 text-amber-400 mb-3"
-            >
-              <Scale className="h-6 w-6" />
-              <span className="text-base font-semibold tracking-wide">
-                {activeCategory.title}
-              </span>
-            </motion.div>
-
-            <h1 className="font-display text-5xl sm:text-6xl font-bold text-amber-400 tracking-tight">
-              DEU EMPATE!
+          <motion.div
+            initial={{ opacity: 0, scale: 0.96 }}
+            animate={{ opacity: 1, scale: 1 }}
+            transition={{ duration: 0.35 }}
+            className="mx-auto max-w-5xl text-center py-4 sm:py-8"
+          >
+            <p className="text-xs font-semibold uppercase tracking-[0.28em] text-[#FBBF24]">
+              {activeCategory.title}
+            </p>
+            <h1 className="mt-2 font-display text-4xl sm:text-6xl font-extrabold tracking-wide text-liquid-gold">
+              EMPATE TÉCNICO NA ACADEMIA!
             </h1>
-            <p className="mt-3 text-base sm:text-lg text-slate-300 max-w-xl mx-auto">
-              Estes finalistas empataram no primeiro lugar. Os celulares já estão liberados para o voto decisivo entre eles!
+            <p className="mt-3 text-base sm:text-lg text-slate-200 max-w-xl mx-auto tracking-wide">
+              Os celulares já desbloquearam a cédula decisiva exclusivamente entre os finalistas empatados.
             </p>
 
-            {/* Tied Finalists Side by Side */}
-            <div className="mt-8 grid grid-cols-2 sm:flex sm:flex-wrap sm:justify-center gap-6">
-              {tiedParticipants.map((candidate) => (
-                <motion.div
-                  key={candidate.id}
-                  initial={{ y: 12, opacity: 0 }}
-                  animate={{ y: 0, opacity: 1 }}
-                  className="rounded-2xl bg-slate-900/95 border border-amber-400/40 p-6 flex flex-col items-center gap-4 min-w-[170px] sm:w-52 shadow-xl"
-                >
-                  <ParticipantAvatar
-                    name={candidate.name}
-                    avatarUrl={candidate.avatar_url}
-                    size="xl"
-                    goldFrame
-                  />
-                  <h2 className="font-display text-xl font-bold text-slate-50 text-center">
-                    {candidate.name}
-                  </h2>
-                </motion.div>
+            {/* Frente a Frente (Estilo Versus com Faíscas Douradas) */}
+            <div className="mt-10 flex flex-wrap items-center justify-center gap-4 sm:gap-6">
+              {tiedParticipants.map((candidate, idx) => (
+                <div key={candidate.id} className="flex items-center gap-4 sm:gap-6">
+                  <motion.div
+                    initial={{ y: 16, opacity: 0 }}
+                    animate={{ y: 0, opacity: 1 }}
+                    transition={{ delay: idx * 0.1 }}
+                    className="gala-card-gold overflow-hidden rounded-3xl w-44 sm:w-56 flex flex-col"
+                  >
+                    <div className="relative">
+                      <ParticipantAvatar
+                        name={candidate.name}
+                        avatarUrl={candidate.avatar_url}
+                        shape="portrait"
+                      />
+                      <div className="pointer-events-none absolute inset-x-0 bottom-0 h-14 bg-gradient-to-t from-[#121218] to-transparent" />
+                    </div>
+                    <div className="px-4 py-4">
+                      <h2 className="font-display text-xl font-bold text-[#F3E5AB] truncate">
+                        {candidate.name}
+                      </h2>
+                    </div>
+                  </motion.div>
+
+                  {idx < tiedParticipants.length - 1 && (
+                    <div className="flex flex-col items-center justify-center gap-1 text-[#FBBF24]">
+                      <Sparkles className="h-6 w-6 text-[#F3E5AB]" />
+                      <span className="font-display text-2xl sm:text-3xl font-extrabold tracking-widest text-liquid-gold">
+                        VS
+                      </span>
+                      <Sparkles className="h-6 w-6 text-[#D4AF37]" />
+                    </div>
+                  )}
+                </div>
               ))}
             </div>
 
-            {/* Tie-breaker live control */}
-            <div className="mt-9 rounded-2xl bg-slate-900/90 border border-slate-800 p-6 max-w-xl mx-auto">
+            <div className="gala-card-gold mt-10 rounded-3xl p-6 sm:p-8 max-w-xl mx-auto">
               {!tieRoundActive ? (
                 <div className="space-y-4">
-                  <p className="text-sm text-slate-300">
-                    Pronto para acompanhar os votos do desempate ao vivo na TV?
+                  <p className="text-sm text-slate-300 tracking-wide">
+                    Inicie o painel ao vivo para acompanhar a contagem do desempate na TV.
                   </p>
-                  <div className="flex flex-wrap items-center justify-center gap-3">
-                    <button
-                      type="button"
-                      onClick={() => setTieRoundActive(true)}
-                      className="min-h-[48px] px-6 py-3 rounded-xl bg-amber-400 text-slate-950 text-base font-semibold hover:bg-amber-300 transition-colors inline-flex items-center gap-2 whitespace-nowrap"
-                    >
-                      <Play className="h-5 w-5 fill-current" />
-                      <span>Iniciar Rodada de Desempate</span>
-                    </button>
-                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setTieRoundActive(true)}
+                    className="btn-liquid-gold shimmer-gold min-h-[50px] px-7 py-3 rounded-xl text-base font-bold transition-all inline-flex items-center gap-2 whitespace-nowrap"
+                  >
+                    <Play className="h-5 w-5 fill-current" />
+                    <span>Iniciar Rodada de Desempate</span>
+                  </button>
                 </div>
               ) : (
-                <div className="space-y-4">
-                  <div className="text-4xl font-bold font-mono-tabular text-amber-400">
-                    {currentRoundVotes.length}{' '}
-                    <span className="text-xl font-normal text-slate-400">
-                      de {participants.length} votos no desempate
-                    </span>
-                  </div>
+                <div className="space-y-5">
+                  <CircularVoteGauge
+                    received={currentRoundVotes.length}
+                    total={participants.length}
+                  />
                   {votersWhoVotedNames.length > 0 && (
-                    <p className="text-xs text-slate-400">
-                      Já votaram: {votersWhoVotedNames.join(' · ')}
+                    <p className="text-xs text-slate-300">
+                      Votos no desempate: {votersWhoVotedNames.join(' · ')}
                     </p>
                   )}
                   {stageNotice && (
-                    <p className="text-sm text-rose-400" role="alert">
+                    <p className="text-sm text-rose-300" role="alert">
                       {stageNotice}
                     </p>
                   )}
-                  <div className="pt-2 flex flex-wrap items-center justify-center gap-3">
+                  <div className="pt-1 flex flex-wrap items-center justify-center gap-3">
                     <button
                       type="button"
                       onClick={handleCloseVotingAndReveal}
-                      className="min-h-[50px] px-6 py-3 rounded-xl bg-amber-400 text-slate-950 text-base font-semibold hover:bg-amber-300 transition-colors inline-flex items-center gap-2 whitespace-nowrap"
+                      className="btn-liquid-gold shimmer-gold min-h-[50px] px-6 py-3 rounded-xl text-base font-bold transition-all inline-flex items-center gap-2 whitespace-nowrap"
                     >
                       <Trophy className="h-5 w-5" />
                       <span>Encerrar Desempate e Revelar</span>
@@ -683,7 +857,7 @@ export function CeremonyStage({
                     <button
                       type="button"
                       onClick={handleReturnToLobby}
-                      className="min-h-[50px] px-4 py-3 rounded-xl bg-slate-800 text-slate-300 text-sm font-medium hover:bg-slate-700 whitespace-nowrap"
+                      className="gala-card min-h-[50px] px-4 py-3 rounded-xl text-sm font-medium text-slate-300 hover:text-[#F3E5AB] whitespace-nowrap"
                     >
                       Cancelar
                     </button>
@@ -691,97 +865,123 @@ export function CeremonyStage({
                 </div>
               )}
             </div>
-          </div>
+          </motion.div>
         )}
 
-        {/* ================= REVEALING COUNTDOWN STATE ================= */}
+        {/* ================= ATO III (B): CONTAGEM REGRESSIVA ================= */}
         {eventState.status === 'revealing' && activeCategory && (
           <div className="mx-auto max-w-2xl text-center py-14 sm:py-20">
-            <p className="text-base font-medium text-amber-400">{activeCategory.title}</p>
-            <h2 className="mt-2 font-display text-2xl sm:text-3xl font-semibold text-slate-200">
-              E o troféu vai para...
+            <p className="text-xs font-semibold uppercase tracking-[0.26em] text-[#D4AF37]">
+              {activeCategory.title}
+            </p>
+            <h2 className="mt-3 font-display text-2xl sm:text-4xl font-bold text-[#F3E5AB]">
+              E o prêmio vai para...
             </h2>
 
             <motion.div
               key={countdown}
-              initial={{ scale: 0.65, opacity: 0 }}
+              initial={{ scale: 0.6, opacity: 0 }}
               animate={{ scale: 1, opacity: 1 }}
               transition={{ duration: 0.25 }}
-              className="mt-8 font-display text-[8rem] sm:text-[10rem] leading-none font-bold text-amber-400 drop-shadow-[0_0_40px_rgba(251,191,36,0.35)] tabular-nums"
+              className="mt-8 font-display text-[8.5rem] sm:text-[11rem] leading-none font-extrabold text-liquid-gold drop-shadow-[0_0_48px_rgba(212,175,55,0.45)] tabular-nums"
             >
               {countdown}
             </motion.div>
           </div>
         )}
 
-        {/* ================= WINNER STATE (TOP 1 SPOTLIGHT) ================= */}
+        {/* ================= ATO III (C): GRANDE CAMPEÃO ================= */}
         {eventState.status === 'winner' && activeCategory && winnerParticipant && (
           <motion.div
-            initial={{ opacity: 0, y: 18 }}
+            initial={{ opacity: 0, y: 20 }}
             animate={{ opacity: 1, y: 0 }}
-            transition={{ duration: 0.35 }}
-            className="mx-auto max-w-3xl text-center py-4 sm:py-8"
+            transition={{ duration: 0.45 }}
+            className="mx-auto max-w-4xl text-center py-4 sm:py-6"
           >
-            <div className="inline-flex items-center gap-2 text-amber-400">
+            <div className="inline-flex items-center gap-2 text-[#D4AF37]">
               <Crown className="h-5 w-5" />
-              <span className="text-sm font-semibold">Campeão da Categoria</span>
+              <span className="text-xs font-semibold uppercase tracking-[0.26em]">
+                Grande Campeão da Academia
+              </span>
             </div>
 
-            <h1 className="mt-2 font-display text-3xl sm:text-5xl font-bold text-slate-100 [text-wrap:balance]">
+            <h1 className="mt-2 font-display text-3xl sm:text-5xl font-bold text-[#F3E5AB] [text-wrap:balance]">
               {activeCategory.title}
             </h1>
             {activeCategory.description && (
-              <p className="mt-2 text-base text-slate-400">{activeCategory.description}</p>
+              <p className="mt-2 text-sm sm:text-base tracking-wide text-slate-300">
+                {activeCategory.description}
+              </p>
             )}
 
-            <div className="mt-8 rounded-3xl bg-slate-900/90 border border-amber-400/35 p-8 sm:p-10 shadow-2xl flex flex-col items-center">
-              <div className="relative">
-                <ParticipantAvatar
-                  name={winnerParticipant.name}
-                  avatarUrl={winnerParticipant.avatar_url}
-                  size="hero"
-                  goldFrame
-                />
-                <div className="absolute -bottom-3 -right-3 flex h-14 w-14 items-center justify-center rounded-full bg-amber-400 text-slate-950 shadow-xl ring-4 ring-slate-900">
-                  <Trophy className="h-7 w-7" />
+            <div className="gala-card-gold mt-8 rounded-3xl p-8 sm:p-10 grid grid-cols-1 gap-8 md:grid-cols-12 md:items-center">
+              <div className="md:col-span-7 flex flex-col items-center">
+                <div className="shimmer-gold relative rounded-full p-1.5 bg-gradient-to-br from-[#F3E5AB] via-[#D4AF37] to-[#FBBF24] shadow-[0_0_52px_rgba(212,175,55,0.4)]">
+                  <ParticipantAvatar
+                    name={winnerParticipant.name}
+                    avatarUrl={winnerParticipant.avatar_url}
+                    size="hero"
+                    className="ring-4 ring-[#070709]"
+                  />
+                  <div className="btn-liquid-gold absolute -bottom-2 -right-2 flex h-14 w-14 items-center justify-center rounded-full shadow-xl ring-4 ring-[#070709]">
+                    <Award className="h-7 w-7" />
+                  </div>
+                </div>
+
+                <h2 className="mt-7 font-display text-4xl sm:text-5xl font-extrabold text-liquid-gold">
+                  {winnerParticipant.name}
+                </h2>
+
+                <p className="mt-3 text-base text-slate-300 tabular-nums tracking-wide">
+                  Consagrado com{' '}
+                  <span className="font-bold text-[#F3E5AB]">
+                    {activeCategory.winner_votes ?? 0}
+                  </span>{' '}
+                  {(activeCategory.winner_votes ?? 0) === 1 ? 'voto' : 'votos'}
+                </p>
+              </div>
+
+              <div className="md:col-span-5 flex flex-col items-center justify-center">
+                <div className="shimmer-gold relative w-52 h-52 sm:w-60 sm:h-60 rounded-3xl overflow-hidden border border-[#D4AF37]/45 shadow-2xl">
+                  {!trophyFailed ? (
+                    <img
+                      src={TROPHY_STATUE_SRC}
+                      alt="Troféu dourado oficial da premiação"
+                      referrerPolicy="no-referrer"
+                      onError={() => setTrophyFailed(true)}
+                      className="h-full w-full object-cover"
+                    />
+                  ) : (
+                    <div className="h-full w-full flex items-center justify-center bg-[#070709] text-[#D4AF37]">
+                      <Trophy className="h-20 w-20" />
+                    </div>
+                  )}
                 </div>
               </div>
+            </div>
 
-              <h2 className="mt-7 font-display text-4xl sm:text-5xl font-bold text-amber-300">
-                {winnerParticipant.name}
-              </h2>
+            <div className="mt-8 flex flex-wrap items-center justify-center gap-3.5">
+              <button
+                type="button"
+                onClick={handleNextCategory}
+                className="btn-liquid-gold shimmer-gold min-h-[50px] px-7 py-3 rounded-xl text-base font-bold transition-all inline-flex items-center gap-2 whitespace-nowrap"
+              >
+                <span>
+                  {categories.some((c) => !c.winner_id && c.id !== activeCategory.id)
+                    ? 'Próxima Categoria'
+                    : 'Encerrar no Tapete Vermelho'}
+                </span>
+                <ArrowRight className="h-5 w-5" />
+              </button>
 
-              <p className="mt-3 text-base text-slate-300 tabular-nums">
-                Venceu com{' '}
-                <span className="font-semibold text-amber-400">
-                  {activeCategory.winner_votes ?? 0}
-                </span>{' '}
-                {(activeCategory.winner_votes ?? 0) === 1 ? 'voto' : 'votos'}
-              </p>
-
-              <div className="mt-8 flex flex-wrap items-center justify-center gap-3">
-                <button
-                  type="button"
-                  onClick={handleNextCategory}
-                  className="min-h-[48px] px-6 py-3 rounded-xl bg-amber-400 text-slate-950 text-base font-semibold hover:bg-amber-300 transition-colors inline-flex items-center gap-2 whitespace-nowrap"
-                >
-                  <span>
-                    {categories.some((c) => !c.winner_id && c.id !== activeCategory.id)
-                      ? 'Próxima Categoria'
-                      : 'Ver Resumo da Cerimônia'}
-                  </span>
-                  <ArrowRight className="h-5 w-5" />
-                </button>
-
-                <button
-                  type="button"
-                  onClick={() => onStartCategory(activeCategory.id)}
-                  className="min-h-[48px] px-5 py-3 rounded-xl bg-slate-800 text-slate-200 text-sm font-medium hover:bg-slate-700 transition-colors inline-flex items-center gap-2 whitespace-nowrap"
-                >
-                  <RotateCcw className="h-4 w-4" />
-                  <span>Votar Novamente</span>
-                </button>
-              </div>
+              <button
+                type="button"
+                onClick={() => onStartCategory(activeCategory.id)}
+                className="gala-card min-h-[50px] px-5 py-3 rounded-xl text-sm font-medium text-slate-200 hover:text-[#F3E5AB] transition-colors inline-flex items-center gap-2 whitespace-nowrap"
+              >
+                <RotateCcw className="h-4 w-4 text-[#D4AF37]" />
+                <span>Reabrir Votação</span>
+              </button>
             </div>
           </motion.div>
         )}
